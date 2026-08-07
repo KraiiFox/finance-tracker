@@ -5,7 +5,7 @@
   import { toasts, formatCurrency, autoConvert, activeTargetCurrency, settings as settingsStore } from '$lib/stores';
   import Modal from '$lib/components/ui/Modal.svelte';
   import LoadingSpinner from '$lib/components/ui/LoadingSpinner.svelte';
-  import TagInput from '$lib/components/ui/TagInput.svelte';
+  import TransactionModal from '$lib/components/ui/TransactionModal.svelte';
 
   let loading = $state(true);
   let bills = $state<RecurringBill[]>([]);
@@ -75,26 +75,12 @@
 
   function openAdd() {
     editingBill = null;
-    form = { name: '', amount: '', currency: $settingsStore?.currency || 'USD', frequency: 'monthly', nextDueDate: new Date().toISOString().slice(0,10), categoryId: '', notes: '', isActive: true, autoLog: false, tags: [] };
     showModal = true;
   }
 
   function openEdit(bill: RecurringBill) {
     editingBill = bill;
-    form = { name: bill.name, amount: String(bill.amount), currency: bill.currency || $settingsStore?.currency || 'USD', frequency: bill.frequency, nextDueDate: bill.nextDueDate, categoryId: bill.categoryId ?? '', notes: bill.notes ?? '', isActive: bill.isActive, autoLog: bill.autoLog, tags: [] };
     showModal = true;
-  }
-
-  async function handleSave() {
-    if (!form.name || !form.amount || !form.nextDueDate) return;
-    saving = true;
-    try {
-      const data = { name: form.name, amount: parseFloat(form.amount), currency: form.currency || $settingsStore?.currency || 'USD', frequency: form.frequency as any, nextDueDate: form.nextDueDate, categoryId: form.categoryId || null, notes: form.notes || undefined, isActive: form.isActive, autoLog: form.autoLog };
-      if (editingBill) { await api.bills.update(editingBill.id, data); toasts.success('Bill updated'); }
-      else { await api.bills.create(data); toasts.success('Bill added'); }
-      showModal = false; await load();
-    } catch (err: unknown) { toasts.error('Failed to save', err instanceof Error ? err.message : ''); }
-    finally { saving = false; }
   }
 
   async function markPaid(id: string) {
@@ -130,7 +116,7 @@
   <div class="page-header">
     <div class="page-title">
       <h1>Recurring Bills</h1>
-      <p>{activeBills.length} active bills • {$autoConvert, $activeTargetCurrency, formatCurrency(monthlyTotal, $settingsStore?.currency)}/month estimated</p>
+      <p>{activeBills.length} active bills • {$autoConvert && $activeTargetCurrency ? formatCurrency(monthlyTotal, $settingsStore?.currency) : formatCurrency(monthlyTotal, $settingsStore?.currency)}/month estimated</p>
     </div>
     <div class="page-actions">
       <button class="btn btn-primary" onclick={openAdd}>
@@ -172,7 +158,7 @@
             </div>
           </div>
 
-          <div class="bill-amount amount-expense">{$autoConvert, $activeTargetCurrency, formatCurrency(bill.amount, bill.currency || $settingsStore?.currency)}</div>
+          <div class="bill-amount amount-expense">{$autoConvert && $activeTargetCurrency ? formatCurrency(bill.amount, bill.currency || $settingsStore?.currency) : formatCurrency(bill.amount, bill.currency || $settingsStore?.currency)}</div>
 
           <div class="bill-meta">
             <span class="badge badge-default">{frequencyLabels[bill.frequency]}</span>
@@ -204,76 +190,14 @@
   {/if}
 </div>
 
-<!-- Modal -->
-<Modal open={showModal} title={editingBill ? 'Edit Bill' : 'Add Recurring Bill'} onclose={() => showModal = false}>
-  <div class="flex-col gap-4">
-    <div class="form-group">
-      <label class="form-label">Bill Name</label>
-      <input type="text" class="form-input" placeholder="e.g. Netflix, Rent, Gym" bind:value={form.name} />
-    </div>
-    <div class="grid-2 gap-4">
-      <div class="form-group">
-        <label class="form-label">Amount</label>
-        <input type="number" step="0.01" min="0" class="form-input" placeholder="0.00" bind:value={form.amount} />
-      </div>
-      <div class="form-group">
-        <label class="form-label">Currency Code / Symbol</label>
-        <input type="text" class="form-input font-mono" placeholder="USD, MYR, RM, $" bind:value={form.currency} />
-      </div>
-    </div>
-    <div class="grid-2 gap-4">
-      <div class="form-group">
-        <label class="form-label">Frequency</label>
-        <select class="form-input" bind:value={form.frequency}>
-          <option value="daily">Daily</option>
-          <option value="weekly">Weekly</option>
-          <option value="biweekly">Every 2 Weeks</option>
-          <option value="monthly">Monthly</option>
-          <option value="quarterly">Quarterly</option>
-          <option value="yearly">Yearly</option>
-        </select>
-      </div>
-      <div class="form-group">
-        <label class="form-label">Next Due Date</label>
-        <input type="date" class="form-input" bind:value={form.nextDueDate} />
-      </div>
-    </div>
-    <div class="form-group">
-      <label class="form-label">Category (optional)</label>
-      <select class="form-input" bind:value={form.categoryId}>
-        <option value="">No category</option>
-        {#each categories.filter(c => c.type === 'expense' || c.type === 'both') as cat}
-          <option value={cat.id}>{cat.name}</option>
-        {/each}
-      </select>
-    </div>
-    <div class="form-group">
-      <label class="form-label">Notes (optional)</label>
-      <textarea class="form-input" rows="2" bind:value={form.notes}></textarea>
-    </div>
-    <div class="form-group">
-      <label class="form-label" for="bill-tags">Tags <span class="text-muted" style="font-weight:400;">(press Enter or comma to add)</span></label>
-      <TagInput bind:tags={form.tags} id="bill-tags" placeholder="e.g. subscription, essential..." />
-    </div>
-    <div style="display:flex;gap:16px;">
-      <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:0.886rem;">
-        <input type="checkbox" bind:checked={form.isActive} />
-        Active
-      </label>
-      <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:0.886rem;" title="Automatically create a transaction when this bill is due">
-        <input type="checkbox" bind:checked={form.autoLog} />
-        Auto-log transactions
-      </label>
-    </div>
-  </div>
-  {#snippet footer()}
-    <button class="btn btn-secondary" onclick={() => showModal = false}>Cancel</button>
-    <button class="btn btn-primary" onclick={handleSave} disabled={saving}>
-      {#if saving}<LoadingSpinner size={14} color="#fff" />{/if}
-      {editingBill ? 'Save Changes' : 'Add Bill'}
-    </button>
-  {/snippet}
-</Modal>
+<!-- Modal: Add / Edit Recurring Bill -->
+<TransactionModal
+  open={showModal}
+  billToEdit={editingBill}
+  initialTab="bill"
+  onclose={() => (showModal = false)}
+  onSuccess={load}
+/>
 
 <Modal open={showDeleteModal} title="Delete Bill" onclose={() => showDeleteModal = false} size="sm">
   <p>Are you sure you want to delete this recurring bill?</p>

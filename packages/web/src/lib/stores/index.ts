@@ -123,6 +123,7 @@ export const insights = writable<Insight[]>([]);
 
 // UI state
 export const sidebarOpen = writable(true);
+export const commandPaletteOpen = writable(false);
 export const selectedPeriod = writable<'weekly' | 'monthly' | 'quarterly' | 'yearly'>('monthly');
 
 // Re-export currency store & utilities

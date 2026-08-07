@@ -5,6 +5,7 @@
   import { toasts, formatCurrency, formatDate, formatAmountWithConversion, settings as settingsStore } from '$lib/stores';
   import Modal from '$lib/components/ui/Modal.svelte';
   import LoadingSpinner from '$lib/components/ui/LoadingSpinner.svelte';
+  import TransactionModal from '$lib/components/ui/TransactionModal.svelte';
   import TagInput from '$lib/components/ui/TagInput.svelte';
 
   let loading = $state(true);
@@ -20,7 +21,7 @@
   let filterTo = $state('');
   let minAmount = $state('');
   let maxAmount = $state('');
-  let filterTag = $state('');
+  let filterTags = $state<string[]>([]);
   let sortBy = $state<'date_desc' | 'date_asc' | 'amount_desc' | 'amount_asc'>('date_desc');
   let datePreset = $state('all');
   let showAdvancedFilters = $state(false);
@@ -59,7 +60,7 @@
       if (filterTo) params.to = filterTo;
       if (minAmount) params.minAmount = minAmount;
       if (maxAmount) params.maxAmount = maxAmount;
-      if (filterTag) params.tag = filterTag;
+      if (filterTags.length > 0) params.tag = filterTags.join(',');
       if (sortBy) params.sortBy = sortBy;
 
       const res = await api.transactions.list(params);
@@ -71,6 +72,13 @@
       loading = false;
     }
   }
+
+  $effect(() => {
+    // Watch filterTags array changes to reload transactions
+    filterTags;
+    currentPage = 1;
+    load();
+  });
 
   onMount(async () => {
     categories = await api.categories.list();
@@ -109,7 +117,7 @@
     filterTo = '';
     minAmount = '';
     maxAmount = '';
-    filterTag = '';
+    filterTags = [];
     sortBy = 'date_desc';
     datePreset = 'all';
     currentPage = 1;
@@ -118,63 +126,12 @@
 
   function openAdd() {
     editingTx = null;
-    form = {
-      type: 'expense',
-      amount: '',
-      currency: $settingsStore?.currency || 'USD',
-      description: '',
-      date: new Date().toISOString().slice(0, 10),
-      categoryId: '',
-      notes: '',
-      tags: [],
-    };
     showModal = true;
   }
 
   function openEdit(tx: Transaction) {
     editingTx = tx;
-    form = {
-      type: tx.type,
-      amount: String(tx.amount),
-      currency: tx.currency || $settingsStore?.currency || 'USD',
-      description: tx.description,
-      date: tx.date,
-      categoryId: tx.categoryId ?? '',
-      notes: tx.notes ?? '',
-      tags: [...tx.tags],
-    };
     showModal = true;
-  }
-
-  async function handleSave() {
-    if (!form.amount || !form.description || !form.date) return;
-    saving = true;
-    try {
-      const data = {
-        type: form.type,
-        amount: parseFloat(form.amount),
-        currency: form.currency || $settingsStore?.currency || 'USD',
-        description: form.description,
-        date: form.date,
-        categoryId: form.categoryId || null,
-        notes: form.notes || undefined,
-        tags: form.tags,
-      };
-
-      if (editingTx) {
-        await api.transactions.update(editingTx.id, data);
-        toasts.success('Transaction updated');
-      } else {
-        await api.transactions.create(data);
-        toasts.success('Transaction added');
-      }
-      showModal = false;
-      await load();
-    } catch (err: unknown) {
-      toasts.error('Failed to save transaction', err instanceof Error ? err.message : '');
-    } finally {
-      saving = false;
-    }
   }
 
   async function handleDelete() {
@@ -196,7 +153,7 @@
   }
 
   const hasActiveFilters = $derived(
-    search || filterType || filterCategory || filterFrom || filterTo || minAmount || maxAmount || filterTag || sortBy !== 'date_desc' || datePreset !== 'all'
+    search || filterType || filterCategory || filterFrom || filterTo || minAmount || maxAmount || filterTags.length > 0 || sortBy !== 'date_desc' || datePreset !== 'all'
   );
 </script>
 
@@ -218,20 +175,20 @@
 
   <!-- Primary Filters Bar -->
   <div class="filters-bar card card-sm">
-    <div class="input-wrapper" style="flex:2;min-width:220px;">
+    <div class="input-wrapper filter-search">
       <svg class="input-icon-left" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" /></svg>
       <input class="form-input has-icon-left" placeholder="Search description, notes..." bind:value={search} oninput={onSearchInput} />
     </div>
 
     <!-- Type -->
-    <select class="form-input" style="flex:1;min-width:130px;" bind:value={filterType} onchange={() => { currentPage=1; load(); }}>
+    <select class="form-input filter-select" bind:value={filterType} onchange={() => { currentPage=1; load(); }}>
       <option value="">All Types</option>
       <option value="income">Income</option>
       <option value="expense">Expense</option>
     </select>
 
     <!-- Category -->
-    <select class="form-input" style="flex:1;min-width:150px;" bind:value={filterCategory} onchange={() => { currentPage=1; load(); }}>
+    <select class="form-input filter-select" bind:value={filterCategory} onchange={() => { currentPage=1; load(); }}>
       <option value="">All Categories</option>
       {#each categories as cat}
         <option value={cat.id}>{cat.name}</option>
@@ -239,7 +196,7 @@
     </select>
 
     <!-- Date Presets -->
-    <select class="form-input" style="flex:1;min-width:140px;" bind:value={datePreset} onchange={(e) => applyDatePreset((e.target as HTMLSelectElement).value)}>
+    <select class="form-input filter-select" bind:value={datePreset} onchange={(e) => applyDatePreset((e.target as HTMLSelectElement).value)}>
       <option value="all">All Time</option>
       <option value="this_month">This Month</option>
       <option value="last_month">Last Month</option>
@@ -248,7 +205,7 @@
     </select>
 
     <!-- Sort By -->
-    <select class="form-input" style="flex:1;min-width:160px;" bind:value={sortBy} onchange={() => { currentPage=1; load(); }}>
+    <select class="form-input filter-select" bind:value={sortBy} onchange={() => { currentPage=1; load(); }}>
       <option value="date_desc">Newest First</option>
       <option value="date_asc">Oldest First</option>
       <option value="amount_desc">Amount (High → Low)</option>
@@ -257,7 +214,7 @@
 
     <!-- Advanced Filter Toggle Button -->
     <button
-      class="btn btn-secondary"
+      class="btn btn-secondary filter-btn"
       class:active={showAdvancedFilters}
       onclick={() => showAdvancedFilters = !showAdvancedFilters}
       title="Toggle Advanced Filters"
@@ -287,9 +244,9 @@
           <label class="form-label" for="filter-max">Max Amount ({$settingsStore?.currency || '$'})</label>
           <input id="filter-max" type="number" step="0.01" class="form-input" placeholder="10000.00" bind:value={maxAmount} oninput={onSearchInput} />
         </div>
-        <div class="form-group">
-          <label class="form-label" for="filter-tag">Tag Filter</label>
-          <input id="filter-tag" type="text" class="form-input" placeholder="e.g. #tax, deductible" bind:value={filterTag} oninput={onSearchInput} />
+        <div class="form-group" style="grid-column: span 2;">
+          <label class="form-label" for="filter-tags">Tag Filter</label>
+          <TagInput bind:tags={filterTags} id="filter-tags" placeholder="Add tag filter (e.g. tax, business)..." />
         </div>
       </div>
     </div>
@@ -307,7 +264,7 @@
       {#if filterFrom || filterTo}<span class="badge badge-default">Date: {filterFrom || '...'} → {filterTo || '...'}</span>{/if}
       {#if minAmount}<span class="badge badge-default">Min: {formatCurrency(parseFloat(minAmount))}</span>{/if}
       {#if maxAmount}<span class="badge badge-default">Max: {formatCurrency(parseFloat(maxAmount))}</span>{/if}
-      {#if filterTag}<span class="badge badge-default">Tag: {filterTag}</span>{/if}
+      {#if filterTags.length > 0}<span class="badge badge-default">Tags: {filterTags.map(t => '#' + t).join(', ')}</span>{/if}
       {#if sortBy !== 'date_desc'}<span class="badge badge-default">Sort: {sortBy}</span>{/if}
 
       <button type="button" class="btn btn-ghost btn-xs text-expense" onclick={resetAllFilters}>
@@ -332,7 +289,7 @@
         </button>
       </div>
     {:else}
-      <div class="table-wrapper" style="border:none;">
+      <div class="table-wrapper desktop-table-wrapper" style="border:none;">
         <table>
           <thead>
             <tr>
@@ -366,8 +323,13 @@
                 </td>
                 <td>
                   {#if tx.categoryName}
-                    <span class="badge badge-default">
-                      <span class="color-dot" style="background:{tx.categoryColor ?? '#6366F1'};width:6px;height:6px;"></span>
+                    {@const catObj = categories.find(c => c.id === tx.categoryId)}
+                    <span class="badge badge-default" style="border-color:{tx.categoryColor || '#6366F1'}40;background:{tx.categoryColor || '#6366F1'}15;color:var(--color-text-primary);">
+                      {#if catObj?.icon && catObj.icon !== 'circle'}
+                        <span style="margin-right:4px;font-size:0.9em;">{catObj.icon}</span>
+                      {:else}
+                        <span class="color-dot" style="background:{tx.categoryColor ?? '#6366F1'};width:6px;height:6px;"></span>
+                      {/if}
                       {tx.categoryName}
                     </span>
                   {:else}
@@ -403,6 +365,51 @@
         </table>
       </div>
 
+      <!-- Mobile Only Transaction Cards -->
+      <div class="mobile-tx-cards">
+        {#each transactions as tx}
+          {@const convertedInfo = formatAmountWithConversion(tx.amount, tx.currency)}
+          <div class="mobile-tx-card">
+            <div class="mobile-tx-main">
+              <div class="mobile-cat-pill" style="background:{tx.categoryColor ?? '#6366F1'}18;">
+                <span class="color-dot" style="background:{tx.categoryColor ?? '#6366F1'};"></span>
+              </div>
+              <div class="mobile-tx-details min-w-0">
+                <div class="mobile-tx-title truncate">{tx.description}</div>
+                <div class="mobile-tx-sub">
+                  <span class="mobile-tx-date">{tx.date}</span>
+                  {#if tx.categoryName}
+                    <span class="mobile-tx-dot">•</span>
+                    <span class="mobile-tx-cat truncate">{tx.categoryName}</span>
+                  {/if}
+                </div>
+                {#if tx.tags.length > 0}
+                  <div class="mobile-tx-tags">
+                    {#each tx.tags as tag}
+                      <span class="badge badge-default text-xs">{tag}</span>
+                    {/each}
+                  </div>
+                {/if}
+              </div>
+            </div>
+
+            <div class="mobile-tx-right">
+              <div class="mobile-tx-amount {tx.type === 'income' ? 'text-income' : 'text-expense'}">
+                {tx.type === 'income' ? '+' : '-'}{convertedInfo.formatted}
+              </div>
+              <div class="mobile-tx-actions">
+                <button class="btn btn-ghost btn-icon-sm" onclick={() => openEdit(tx)} title="Edit">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" /><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" /></svg>
+                </button>
+                <button class="btn btn-ghost btn-icon-sm text-expense" onclick={() => { deletingId = tx.id; showDeleteModal = true; }} title="Delete">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></svg>
+                </button>
+              </div>
+            </div>
+          </div>
+        {/each}
+      </div>
+
       <!-- Pagination -->
       {#if pagination.totalPages > 1}
         <div style="display:flex;align-items:center;justify-content:space-between;padding:16px 20px;border-top:1px solid var(--color-border);">
@@ -428,82 +435,12 @@
 </div>
 
 <!-- Modal: Add / Edit Transaction -->
-<Modal open={showModal} title={editingTx ? 'Edit Transaction' : 'Add Transaction'} onclose={() => showModal = false}>
-  <div class="flex-col gap-4">
-    <div class="grid-2 gap-4">
-      <div class="form-group">
-        <span class="form-label">Type</span>
-        <div style="display:flex;gap:8px;">
-          <button
-            type="button"
-            class="btn flex-1"
-            class:btn-primary={form.type === 'expense'}
-            class:btn-secondary={form.type !== 'expense'}
-            onclick={() => form.type = 'expense'}
-          >Expense</button>
-          <button
-            type="button"
-            class="btn flex-1"
-            class:btn-primary={form.type === 'income'}
-            class:btn-secondary={form.type !== 'income'}
-            onclick={() => form.type = 'income'}
-          >Income</button>
-        </div>
-      </div>
-
-      <div class="grid-2 gap-4">
-        <div class="form-group">
-          <label class="form-label" for="tx-amount">Amount</label>
-          <input id="tx-amount" type="number" step="0.01" class="form-input" placeholder="0.00" bind:value={form.amount} required />
-        </div>
-        <div class="form-group">
-          <label class="form-label" for="tx-curr">Currency Code / Symbol</label>
-          <input id="tx-curr" type="text" class="form-input font-mono" placeholder="e.g. USD, MYR, RM, $" bind:value={form.currency} required />
-        </div>
-      </div>
-    </div>
-
-    <div class="form-group">
-      <label class="form-label" for="tx-desc">Description</label>
-      <input id="tx-desc" type="text" class="form-input" placeholder="e.g. Grocery Shopping" bind:value={form.description} required />
-    </div>
-
-    <div class="grid-2 gap-4">
-      <div class="form-group">
-        <label class="form-label" for="tx-date">Date</label>
-        <input id="tx-date" type="date" class="form-input" bind:value={form.date} required />
-      </div>
-
-      <div class="form-group">
-        <label class="form-label" for="tx-cat">Category</label>
-        <select id="tx-cat" class="form-input" bind:value={form.categoryId}>
-          <option value="">No Category</option>
-          {#each categories as cat}
-            <option value={cat.id}>{cat.name}</option>
-          {/each}
-        </select>
-      </div>
-    </div>
-
-    <div class="form-group">
-      <label class="form-label" for="tx-tags">Tags <span class="text-muted" style="font-weight:400;">(press Enter or comma to add)</span></label>
-      <TagInput bind:tags={form.tags} id="tx-tags" placeholder="e.g. groceries, essential, tax..." />
-    </div>
-
-    <div class="form-group">
-      <label class="form-label" for="tx-notes">Notes (optional)</label>
-      <textarea id="tx-notes" class="form-input" rows="2" placeholder="Additional details..." bind:value={form.notes}></textarea>
-    </div>
-
-    <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:12px;">
-      <button type="button" class="btn btn-secondary" onclick={() => showModal = false}>Cancel</button>
-      <button type="button" class="btn btn-primary" onclick={handleSave} disabled={saving || !form.amount || !form.description}>
-        {#if saving}<LoadingSpinner size={14} color="#fff" />{/if}
-        {editingTx ? 'Save Changes' : 'Add Transaction'}
-      </button>
-    </div>
-  </div>
-</Modal>
+<TransactionModal
+  open={showModal}
+  transactionToEdit={editingTx}
+  onclose={() => (showModal = false)}
+  onSuccess={load}
+/>
 
 <!-- Modal: Delete Confirmation -->
 <Modal open={showDeleteModal} title="Delete Transaction" onclose={() => showDeleteModal = false}>
@@ -517,19 +454,96 @@
 </Modal>
 
 <style>
-  .active-filters-bar {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
-    padding: 10px 16px;
-    background: var(--color-bg-card);
-    border: 1px solid var(--color-border);
-    border-radius: var(--radius);
-    margin-bottom: 16px;
-  }
-  .btn-xs {
-    padding: 3px 8px;
-    font-size: 0.786rem;
+  .desktop-table-wrapper { display: block; }
+  .mobile-tx-cards { display: none; }
+
+  @media (max-width: 768px) {
+    .desktop-table-wrapper { display: none; }
+    .mobile-tx-cards {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding: 10px;
+    }
+
+    .mobile-tx-card {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 14px;
+      background: var(--color-bg-elevated);
+      border: 1px solid var(--color-border);
+      border-radius: var(--radius-lg);
+      transition: border-color var(--transition);
+    }
+
+    .mobile-tx-card:active {
+      border-color: var(--color-border-strong);
+      background: var(--color-bg-hover);
+    }
+
+    .mobile-tx-main {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex: 1;
+      min-width: 0;
+    }
+
+    .mobile-cat-pill {
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .mobile-tx-details {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .mobile-tx-title {
+      font-size: 0.929rem;
+      font-weight: 600;
+      color: var(--color-text-primary);
+    }
+
+    .mobile-tx-sub {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.786rem;
+      color: var(--color-text-muted);
+    }
+
+    .mobile-tx-tags {
+      display: flex;
+      gap: 4px;
+      flex-wrap: wrap;
+      margin-top: 4px;
+    }
+
+    .mobile-tx-right {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    .mobile-tx-amount {
+      font-size: 0.96rem;
+      font-weight: 700;
+    }
+
+    .mobile-tx-actions {
+      display: flex;
+      gap: 4px;
+    }
   }
 </style>

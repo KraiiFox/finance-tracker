@@ -20,7 +20,7 @@
   }
 
   function removeTag(index: number) {
-    tags = tags.filter((_, i) => i !== index);
+    tags = tags.filter((_: string, i: number) => i !== index);
   }
 
   function onKeydown(e: KeyboardEvent) {

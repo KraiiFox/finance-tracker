@@ -5,6 +5,8 @@
   import { toasts } from '$lib/stores';
   import Modal from '$lib/components/ui/Modal.svelte';
   import LoadingSpinner from '$lib/components/ui/LoadingSpinner.svelte';
+  import CategoryModal from '$lib/components/ui/CategoryModal.svelte';
+  import CategoryIcon from '$lib/components/ui/CategoryIcon.svelte';
 
   let loading = $state(true);
   let categories = $state<Category[]>([]);
@@ -44,25 +46,12 @@
 
   function openAdd() {
     editingCat = null;
-    form = { name: '', icon: 'circle', color: '#6366F1', type: 'expense' };
     showModal = true;
   }
 
   function openEdit(cat: Category) {
     editingCat = cat;
-    form = { name: cat.name, icon: cat.icon, color: cat.color, type: cat.type };
     showModal = true;
-  }
-
-  async function handleSave() {
-    if (!form.name) return;
-    saving = true;
-    try {
-      if (editingCat) { await api.categories.update(editingCat.id, form); toasts.success('Category updated'); }
-      else { await api.categories.create(form); toasts.success('Category created'); }
-      showModal = false; await load();
-    } catch (err: unknown) { toasts.error('Failed', err instanceof Error ? err.message : ''); }
-    finally { saving = false; }
   }
 
   async function handleDelete() {
@@ -113,20 +102,16 @@
           <div class="grid-auto stagger" style="margin-top:12px;">
             {#each group.items as cat}
               <div class="cat-card">
-                <div class="cat-icon" style="background:{cat.color}20;color:{cat.color};">
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <circle cx="12" cy="12" r="10" />
-                  </svg>
-                </div>
+                <CategoryIcon icon={cat.icon} color={cat.color} size={38} />
                 <div class="cat-info">
                   <div style="font-weight:600;font-size:0.929rem;">{cat.name}</div>
                   <div class="text-muted text-xs">{cat.type}</div>
                 </div>
                 <div class="cat-actions">
-                  <button class="btn btn-ghost btn-icon-sm" onclick={() => openEdit(cat)}>
+                  <button class="btn btn-ghost btn-icon-sm" onclick={() => openEdit(cat)} title="Edit category" aria-label="Edit category">
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" /><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" /></svg>
                   </button>
-                  <button class="btn btn-ghost btn-icon-sm" style="color:var(--color-expense);" onclick={() => { deletingId = cat.id; showDeleteModal = true; }}>
+                  <button class="btn btn-ghost btn-icon-sm" style="color:var(--color-expense);" onclick={() => { deletingId = cat.id; showDeleteModal = true; }} title="Delete category" aria-label="Delete category">
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6" /><path d="M19 6l-1 14H6L5 6" /><path d="M10 11v6" /><path d="M14 11v6" /><path d="M9 6V4h6v2" /></svg>
                   </button>
                 </div>
@@ -139,51 +124,13 @@
   {/if}
 </div>
 
-<Modal open={showModal} title={editingCat ? 'Edit Category' : 'New Category'} onclose={() => showModal = false}>
-  <div class="flex-col gap-4">
-    <div class="form-group">
-      <label class="form-label">Name</label>
-      <input type="text" class="form-input" placeholder="Category name" bind:value={form.name} />
-    </div>
-    <div class="form-group">
-      <label class="form-label">Type</label>
-      <div class="tabs">
-        <button class="tab" class:active={form.type === 'expense'} onclick={() => form.type = 'expense'}>Expense</button>
-        <button class="tab" class:active={form.type === 'income'} onclick={() => form.type = 'income'}>Income</button>
-        <button class="tab" class:active={form.type === 'both'} onclick={() => form.type = 'both'}>Both</button>
-      </div>
-    </div>
-    <div class="form-group">
-      <label class="form-label">Color</label>
-      <div class="color-grid">
-        {#each PRESET_COLORS as color}
-          <button
-            class="color-swatch"
-            class:selected={form.color === color}
-            style="background:{color};"
-            onclick={() => form.color = color}
-          ></button>
-        {/each}
-      </div>
-    </div>
-    <div class="form-group">
-      <label class="form-label">Preview</label>
-      <div class="cat-preview">
-        <div class="cat-icon" style="background:{form.color}20;color:{form.color};width:40px;height:40px;">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10" /></svg>
-        </div>
-        <span style="font-weight:500;">{form.name || 'Category name'}</span>
-      </div>
-    </div>
-  </div>
-  {#snippet footer()}
-    <button class="btn btn-secondary" onclick={() => showModal = false}>Cancel</button>
-    <button class="btn btn-primary" onclick={handleSave} disabled={saving}>
-      {#if saving}<LoadingSpinner size={14} color="#fff" />{/if}
-      {editingCat ? 'Save' : 'Create'}
-    </button>
-  {/snippet}
-</Modal>
+<!-- Modal: Create / Edit Category -->
+<CategoryModal
+  open={showModal}
+  categoryToEdit={editingCat}
+  onclose={() => (showModal = false)}
+  onSuccess={load}
+/>
 
 <Modal open={showDeleteModal} title="Delete Category" onclose={() => showDeleteModal = false} size="sm">
   <p>Are you sure you want to delete this category? Transactions using it will become uncategorized.</p>

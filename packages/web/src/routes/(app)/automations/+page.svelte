@@ -5,6 +5,7 @@
   import LoadingSpinner from '$lib/components/ui/LoadingSpinner.svelte';
   import Modal from '$lib/components/ui/Modal.svelte';
   import ConfirmModal from '$lib/components/ui/ConfirmModal.svelte';
+  import AutomationRuleModal from '$lib/components/ui/AutomationRuleModal.svelte';
 
   interface Rule {
     id: string;
@@ -163,41 +164,11 @@
 </div>
 
 <!-- Modal: Create Rule -->
-<Modal open={showModal} title="Create Automation Rule" onclose={() => (showModal = false)}>
-  <form onsubmit={(e) => { e.preventDefault(); createRule(); }} class="flex-col gap-4">
-    <div>
-      <label class="label" for="ruleNameInput">Rule Name</label>
-      <input id="ruleNameInput" class="input" placeholder="e.g. Coffee Shops" bind:value={ruleName} required />
-    </div>
-
-    <div>
-      <label class="label" for="keywordInput">Matching Keyword (in Description)</label>
-      <input id="keywordInput" class="input" placeholder="e.g. Starbucks" bind:value={matchKeyword} required />
-    </div>
-
-    <div>
-      <label class="label" for="catSelect">Auto Assign Category</label>
-      <select id="catSelect" class="input" bind:value={selectedCategoryId}>
-        <option value="">None</option>
-        {#each categoriesList as cat}
-          <option value={cat.id}>{cat.name}</option>
-        {/each}
-      </select>
-    </div>
-
-    <div>
-      <label class="label" for="tagsInput">Auto Apply Tags (comma separated)</label>
-      <input id="tagsInput" class="input" placeholder="e.g. #Daily, #Coffee" bind:value={ruleTags} />
-    </div>
-
-    <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:12px;">
-      <button type="button" class="btn btn-secondary" onclick={() => (showModal = false)}>Cancel</button>
-      <button type="submit" class="btn btn-primary" disabled={savingRule}>
-        {savingRule ? 'Saving...' : 'Save Rule'}
-      </button>
-    </div>
-  </form>
-</Modal>
+<AutomationRuleModal
+  open={showModal}
+  onclose={() => (showModal = false)}
+  onSuccess={loadData}
+/>
 
 <!-- Modal: Delete Confirmation -->
 <ConfirmModal

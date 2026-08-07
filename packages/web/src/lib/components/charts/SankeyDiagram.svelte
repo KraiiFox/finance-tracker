@@ -640,6 +640,18 @@
     stroke-opacity: 0.85 !important;
   }
 
+  .svg-container {
+    width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    padding-bottom: 8px;
+  }
+  .sankey-svg {
+    min-width: 680px;
+    width: 100%;
+    height: auto;
+  }
+
   /* Nodes */
   .sankey-node {
     transition: opacity var(--transition), transform var(--transition);

@@ -77,11 +77,15 @@
   }
 
   .stat-value {
-    font-size: 1.857rem;
+    font-size: clamp(1.05rem, 4.5vw, 1.857rem);
     font-weight: 700;
     color: var(--color-text-primary);
-    letter-spacing: -0.03em;
-    line-height: 1;
+    letter-spacing: -0.02em;
+    line-height: 1.15;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
   }
 
   .stat-value.animating {

@@ -1,10 +1,17 @@
 const API_BASE = '/api';
 
-let accessToken: string | null = null;
+let accessToken: string | null = typeof window !== 'undefined' ? localStorage.getItem('ft_token') : null;
 let refreshPromise: Promise<string | null> | null = null;
 
 export function setAccessToken(token: string | null) {
   accessToken = token;
+  if (typeof window !== 'undefined') {
+    if (token) {
+      localStorage.setItem('ft_token', token);
+    } else {
+      localStorage.removeItem('ft_token');
+    }
+  }
 }
 
 export function getAccessToken(): string | null {
@@ -18,14 +25,14 @@ async function refreshAccessToken(): Promise<string | null> {
       credentials: 'include',
     });
     if (!res.ok) {
-      accessToken = null;
+      setAccessToken(null);
       return null;
     }
     const data = await res.json();
-    accessToken = data.accessToken;
+    setAccessToken(data.accessToken);
     return accessToken;
   } catch {
-    accessToken = null;
+    setAccessToken(null);
     return null;
   }
 }

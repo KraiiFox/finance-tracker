@@ -26,6 +26,7 @@
     onclick={(e) => e.target === e.currentTarget && onclose?.()}
   >
     <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title-heading" style="max-width: {maxWidths[size]}">
+      <div class="mobile-sheet-handle"></div>
       <div class="modal-header">
         <h3 id="modal-title-heading">{title}</h3>
         {#if onclose}
@@ -36,10 +37,36 @@
           </button>
         {/if}
       </div>
-      {@render children()}
+      <div class="modal-body">
+        {@render children()}
+      </div>
       {#if footer}
         <div class="modal-footer">{@render footer()}</div>
       {/if}
     </div>
   </div>
 {/if}
+
+<style>
+  .mobile-sheet-handle {
+    display: none;
+  }
+
+  @media (max-width: 768px) {
+    .mobile-sheet-handle {
+      display: block;
+      width: 36px;
+      height: 4px;
+      background: var(--color-border-strong);
+      border-radius: 2px;
+      margin: 0 auto 12px auto;
+    }
+
+    .modal-body {
+      overflow-y: auto;
+      max-height: calc(72vh - 64px - env(safe-area-inset-bottom, 0px));
+      padding-bottom: 12px;
+      -webkit-overflow-scrolling: touch;
+    }
+  }
+</style>

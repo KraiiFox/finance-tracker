@@ -95,7 +95,7 @@
     };
   });
 
-  let chartOptions = $derived({
+  let chartOptions = $derived<any>({
     responsive: true,
     maintainAspectRatio: false,
     plugins: {
@@ -120,7 +120,19 @@
       },
       y: {
         grid: { color: '#1E1E2E' },
-        ticks: { color: '#8888A0', font: { size: 11, family: 'Inter' }, callback: (v: number) => formatCurrency(v) },
+        ticks: {
+          color: '#8888A0',
+          font: { size: 10, family: 'Inter' },
+          callback: (v: any) => {
+            const num = Number(v);
+            if (isNaN(num)) return v;
+            const code = $activeTargetCurrency || 'USD';
+            if (Math.abs(num) >= 1000) {
+              return `${code} ${(num / 1000).toLocaleString(undefined, { maximumFractionDigits: 1 })}k`;
+            }
+            return `${code} ${num}`;
+          }
+        },
         border: { display: false },
       }
     }
@@ -148,15 +160,21 @@
 
   const periodLabels: Record<string, string> = { weekly: 'This Week', monthly: 'This Month', quarterly: 'This Quarter', yearly: 'This Year' };
 
-  // Derived formatted values — avoids the comma-operator reactive hack in the template
+  // Derived formatted values
   let fmtIncome = $derived(
-    summary ? ($autoConvert, $activeTargetCurrency, formatCurrency(summary.totalIncome, summary.currency || $settings?.currency)) : '$0.00'
+    summary && $autoConvert !== undefined && $activeTargetCurrency !== undefined
+      ? formatCurrency(summary.totalIncome, summary.currency || $settings?.currency)
+      : '$0.00'
   );
   let fmtExpenses = $derived(
-    summary ? ($autoConvert, $activeTargetCurrency, formatCurrency(summary.totalExpenses, summary.currency || $settings?.currency)) : '$0.00'
+    summary && $autoConvert !== undefined && $activeTargetCurrency !== undefined
+      ? formatCurrency(summary.totalExpenses, summary.currency || $settings?.currency)
+      : '$0.00'
   );
   let fmtSavings = $derived(
-    summary ? ($autoConvert, $activeTargetCurrency, formatCurrency(summary.netSavings, summary.currency || $settings?.currency)) : '$0.00'
+    summary && $autoConvert !== undefined && $activeTargetCurrency !== undefined
+      ? formatCurrency(summary.netSavings, summary.currency || $settings?.currency)
+      : '$0.00'
   );
 </script>
 
@@ -237,11 +255,11 @@
           <p>No spending data</p>
         </div>
       {:else}
-        <div style="display:flex;gap:24px;align-items:center;margin-top:16px;">
-          <div style="width:160px;height:160px;flex-shrink:0;">
+        <div class="doughnut-layout">
+          <div class="doughnut-wrapper">
             <Chart type="doughnut" data={categoryChartData} options={doughnutOptions} height="160px" />
           </div>
-          <div style="flex:1;display:flex;flex-direction:column;gap:8px;min-width:0;">
+          <div class="doughnut-legend">
             {#each categoryData.data.slice(0,6) as cat, i}
               <div class="cat-legend-item">
                 <div class="color-dot" style="background:{['#6366F1','#10B981','#F59E0B','#EF4444','#0EA5E9','#8B5CF6'][i]};"></div>
@@ -344,7 +362,7 @@
     {:else if recentTx.length === 0}
       <div class="empty-state"><p>No transactions yet.</p></div>
     {:else}
-      <div class="table-wrapper" style="border:none;">
+      <div class="table-wrapper desktop-table-wrapper" style="border:none;">
         <table>
           <thead>
             <tr>
@@ -363,8 +381,8 @@
                 </td>
                 <td>
                   {#if tx.categoryName}
-                    <span class="badge badge-default">
-                      <span class="color-dot" style="background:{tx.categoryColor ?? 'var(--color-accent)'};width:6px;height:6px;"></span>
+                    <span class="badge badge-default" style="border-color:{tx.categoryColor || '#6366F1'}40;background:{tx.categoryColor || '#6366F1'}15;color:var(--color-text-primary);">
+                      <span class="color-dot" style="background:{tx.categoryColor ?? '#6366F1'};width:6px;height:6px;"></span>
                       {tx.categoryName}
                     </span>
                   {:else}
@@ -380,6 +398,31 @@
             {/each}
           </tbody>
         </table>
+      </div>
+
+      <div class="mobile-tx-cards">
+        {#each recentTx as tx}
+          <div class="mobile-tx-card">
+            <div class="mobile-tx-main">
+              <div class="mobile-cat-pill" style="background:{tx.categoryColor ?? 'var(--color-accent)'}18;">
+                <span class="color-dot" style="background:{tx.categoryColor ?? 'var(--color-accent)'};"></span>
+              </div>
+              <div class="mobile-tx-details min-w-0">
+                <div class="mobile-tx-title truncate">{tx.description}</div>
+                <div class="mobile-tx-sub">
+                  <span>{tx.date}</span>
+                  {#if tx.categoryName}
+                    <span>•</span>
+                    <span class="truncate">{tx.categoryName}</span>
+                  {/if}
+                </div>
+              </div>
+            </div>
+            <div class="mobile-tx-amount {tx.type === 'income' ? 'amount-income' : 'amount-expense'}">
+              {tx.type === 'income' ? '+' : '-'}{formatCurrency(tx.amount, tx.currency)}
+            </div>
+          </div>
+        {/each}
       </div>
     {/if}
   </div>
@@ -427,4 +470,81 @@
   }
 
   .chart-container { position: relative; }
+
+  .doughnut-layout {
+    display: flex;
+    gap: 24px;
+    align-items: center;
+    margin-top: 16px;
+  }
+  .doughnut-wrapper { width: 160px; height: 160px; flex-shrink: 0; }
+  .doughnut-legend { flex: 1; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+
+  .desktop-table-wrapper { display: block; }
+  .mobile-tx-cards { display: none; }
+
+  @media (max-width: 768px) {
+    .desktop-table-wrapper { display: none; }
+    .mobile-tx-cards {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding: 10px;
+    }
+
+    .mobile-tx-card {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 14px;
+      background: var(--color-bg-elevated);
+      border: 1px solid var(--color-border);
+      border-radius: var(--radius-lg);
+    }
+
+    .mobile-tx-main {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex: 1;
+      min-width: 0;
+    }
+
+    .mobile-cat-pill {
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .mobile-tx-details {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .mobile-tx-title {
+      font-size: 0.886rem;
+      font-weight: 600;
+      color: var(--color-text-primary);
+    }
+
+    .mobile-tx-sub {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.75rem;
+      color: var(--color-text-muted);
+    }
+
+    .mobile-tx-amount {
+      font-size: 0.929rem;
+      font-weight: 700;
+      flex-shrink: 0;
+    }
+  }
 </style>

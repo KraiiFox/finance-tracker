@@ -9,11 +9,12 @@
   let conversations = $state<AiConversation[]>([]);
   let activeConversation = $state<AiConversationDetail | null>(null);
   let activeConvId = $state<string | null>(null);
-  let messages = $state<Array<{ role: 'user' | 'assistant'; content: string }>>([]);
+  let messages = $state<Array<{ role: 'user' | 'assistant'; content: string; toolCalls?: any[] }>>([]);
   let inputMessage = $state('');
   let sending = $state(false);
   let loadingConversations = $state(true);
   let notConfigured = $state(false);
+  let showMobileHistory = $state(false);
 
   let messagesEl: HTMLDivElement;
 
@@ -166,13 +167,25 @@
 <svelte:head><title>AI Assistant — Finance Tracker</title></svelte:head>
 
 <div class="ai-layout">
+  <!-- Mobile History Backdrop -->
+  {#if showMobileHistory}
+    <!-- svelte-ignore a11y_click_events_have_key_events -->
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="ai-sidebar-backdrop" onclick={() => showMobileHistory = false}></div>
+  {/if}
+
   <!-- Sidebar -->
-  <div class="ai-sidebar">
+  <div class="ai-sidebar" class:mobile-open={showMobileHistory}>
     <div class="ai-sidebar-header">
       <h2 style="font-size:0.929rem;">Conversations</h2>
-      <button class="btn btn-ghost btn-icon-sm" onclick={newConversation} title="New conversation">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
-      </button>
+      <div style="display:flex;gap:4px;">
+        <button class="btn btn-ghost btn-icon-sm" onclick={newConversation} title="New conversation">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
+        </button>
+        <button class="btn btn-ghost btn-icon-sm mobile-close-sidebar-btn" onclick={() => showMobileHistory = false} title="Close history">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
     </div>
 
     {#if loadingConversations}
@@ -189,8 +202,8 @@
           <div
             class="conv-item"
             class:active={activeConvId === conv.id}
-            onclick={() => loadConversation(conv.id)}
-            onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') loadConversation(conv.id); }}
+            onclick={() => { loadConversation(conv.id); showMobileHistory = false; }}
+            onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { loadConversation(conv.id); showMobileHistory = false; } }}
             role="button"
             tabindex="0"
           >
@@ -213,12 +226,17 @@
   <div class="ai-chat">
     <div class="chat-header">
       <div>
-        <h1>AI Financial Assistant</h1>
+        <h1>AI Assistant</h1>
         <p class="text-muted text-sm">Ask about your spending, budgets, and financial health</p>
       </div>
-      {#if messages.length > 0}
-        <button class="btn btn-secondary btn-sm" onclick={newConversation}>New Chat</button>
-      {/if}
+      <div style="display:flex;gap:8px;">
+        <button class="btn btn-secondary btn-sm mobile-history-btn" onclick={() => showMobileHistory = !showMobileHistory}>
+          History ({conversations.length})
+        </button>
+        {#if messages.length > 0}
+          <button class="btn btn-secondary btn-sm" onclick={newConversation}>New Chat</button>
+        {/if}
+      </div>
     </div>
 
     {#if notConfigured}
@@ -301,7 +319,7 @@
         rows="1"
         disabled={sending}
       ></textarea>
-      <button class="btn btn-primary btn-icon" onclick={sendMessage} disabled={sending || !inputMessage.trim()}>
+      <button class="btn btn-primary btn-icon chat-send-btn" onclick={sendMessage} disabled={sending || !inputMessage.trim()}>
         {#if sending}
           <LoadingSpinner size={16} color="#fff" />
         {:else}
@@ -561,5 +579,112 @@
   .tool-pill-icon {
     font-size: 0.8em;
     line-height: 1;
+  }
+
+  /* ── Quick suggestion chips above input ── */
+  .quick-suggestion-chips {
+    display: flex;
+    gap: 8px;
+    overflow-x: auto;
+    padding: 6px 0;
+    margin-top: 8px;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  .quick-suggestion-chips::-webkit-scrollbar { display: none; }
+
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 12px;
+    background: var(--color-bg-elevated);
+    border: 1px solid var(--color-border);
+    border-radius: 100px;
+    font-size: 0.786rem;
+    font-weight: 500;
+    color: var(--color-text-secondary);
+    white-space: nowrap;
+    cursor: pointer;
+    transition: all var(--transition);
+    flex-shrink: 0;
+  }
+  .chip:active, .chip:hover {
+    background: var(--color-accent-subtle);
+    border-color: var(--color-accent);
+    color: var(--color-accent);
+  }
+
+  .mobile-history-btn, .mobile-close-sidebar-btn { display: none; }
+  .ai-sidebar-backdrop { display: none; }
+
+  @media (max-width: 768px) {
+    .mobile-history-btn, .mobile-close-sidebar-btn { display: inline-flex; }
+
+    .ai-layout {
+      height: calc(100vh - 116px);
+      height: calc(100dvh - 116px);
+    }
+
+    .ai-sidebar-backdrop {
+      display: block;
+      position: fixed;
+      inset: 0;
+      background: rgba(0,0,0,0.7);
+      backdrop-filter: blur(4px);
+      z-index: 240;
+      animation: fadeIn 0.2s ease;
+    }
+
+    .ai-sidebar {
+      position: fixed;
+      top: 56px;
+      bottom: 64px;
+      left: 0;
+      width: 82% !important;
+      max-width: 290px;
+      z-index: 250;
+      box-shadow: var(--shadow-lg);
+      transform: translateX(-100%);
+      transition: transform var(--transition-slow);
+    }
+
+    .ai-sidebar.mobile-open {
+      transform: translateX(0);
+    }
+
+    .ai-chat {
+      padding: 12px 10px;
+    }
+
+    .chat-header {
+      margin-bottom: 12px;
+    }
+
+    .chat-header h1 {
+      font-size: 1.15rem;
+    }
+
+    .message-content {
+      max-width: 90%;
+    }
+
+    .message-bubble {
+      padding: 10px 12px;
+      font-size: 0.886rem;
+    }
+
+    .chat-input {
+      font-size: 16px; /* Prevents auto-zoom on iOS Safari */
+      padding: 10px 14px;
+      border-radius: 20px;
+    }
+
+    .chat-send-btn {
+      width: 42px;
+      height: 42px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
   }
 </style>

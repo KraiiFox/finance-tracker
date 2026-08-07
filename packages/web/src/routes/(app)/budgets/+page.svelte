@@ -5,6 +5,7 @@
   import { toasts, formatCurrency, autoConvert, activeTargetCurrency, settings as settingsStore } from '$lib/stores';
   import Modal from '$lib/components/ui/Modal.svelte';
   import LoadingSpinner from '$lib/components/ui/LoadingSpinner.svelte';
+  import BudgetModal from '$lib/components/ui/BudgetModal.svelte';
 
   let loading = $state(true);
   let budgets = $state<Budget[]>([]);
@@ -41,26 +42,12 @@
 
   function openAdd() {
     editingBudget = null;
-    form = { name: '', amount: '', period: 'monthly', categoryId: '', startDate: new Date().toISOString().slice(0, 7) + '-01', isActive: true };
     showModal = true;
   }
 
   function openEdit(b: Budget) {
     editingBudget = b;
-    form = { name: b.name, amount: String(b.amount), period: b.period, categoryId: b.categoryId ?? '', startDate: b.startDate, isActive: b.isActive };
     showModal = true;
-  }
-
-  async function handleSave() {
-    if (!form.name || !form.amount) return;
-    saving = true;
-    try {
-      const data = { name: form.name, amount: parseFloat(form.amount), period: form.period as any, categoryId: form.categoryId || null, startDate: form.startDate, isActive: form.isActive };
-      if (editingBudget) { await api.budgets.update(editingBudget.id, data); toasts.success('Budget updated'); }
-      else { await api.budgets.create(data); toasts.success('Budget created'); }
-      showModal = false; await load();
-    } catch (err: unknown) { toasts.error('Failed', err instanceof Error ? err.message : ''); }
-    finally { saving = false; }
   }
 
   async function handleDelete() {
@@ -123,11 +110,11 @@
           <div class="budget-amounts">
             <div>
               <div class="text-muted text-xs">Spent</div>
-              <div class="font-bold" style="font-size:1.2rem;color:{progressColor(budget.percentage)};">{$autoConvert, $activeTargetCurrency, formatCurrency(budget.spent, (budget as any).currency || $settingsStore?.currency)}</div>
+              <div class="font-bold" style="font-size:1.2rem;color:{progressColor(budget.percentage)};">{$autoConvert && $activeTargetCurrency ? formatCurrency(budget.spent, (budget as any).currency || $settingsStore?.currency) : formatCurrency(budget.spent, (budget as any).currency || $settingsStore?.currency)}</div>
             </div>
             <div style="text-align:right;">
               <div class="text-muted text-xs">Budget</div>
-              <div class="font-semibold">{$autoConvert, $activeTargetCurrency, formatCurrency(budget.amount, (budget as any).currency || $settingsStore?.currency)}</div>
+              <div class="font-semibold">{$autoConvert && $activeTargetCurrency ? formatCurrency(budget.amount, (budget as any).currency || $settingsStore?.currency) : formatCurrency(budget.amount, (budget as any).currency || $settingsStore?.currency)}</div>
             </div>
           </div>
 
@@ -155,53 +142,13 @@
   {/if}
 </div>
 
-<Modal open={showModal} title={editingBudget ? 'Edit Budget' : 'New Budget'} onclose={() => showModal = false}>
-  <div class="flex-col gap-4">
-    <div class="form-group">
-      <label class="form-label">Budget Name</label>
-      <input type="text" class="form-input" placeholder="e.g. Monthly Groceries" bind:value={form.name} />
-    </div>
-    <div class="grid-2">
-      <div class="form-group">
-        <label class="form-label">Amount</label>
-        <input type="number" step="0.01" min="0" class="form-input" placeholder="0.00" bind:value={form.amount} />
-      </div>
-      <div class="form-group">
-        <label class="form-label">Period</label>
-        <select class="form-input" bind:value={form.period}>
-          <option value="weekly">Weekly</option>
-          <option value="monthly">Monthly</option>
-          <option value="quarterly">Quarterly</option>
-          <option value="yearly">Yearly</option>
-        </select>
-      </div>
-    </div>
-    <div class="form-group">
-      <label class="form-label">Category (optional)</label>
-      <select class="form-input" bind:value={form.categoryId}>
-        <option value="">All spending (no category filter)</option>
-        {#each categories.filter(c => c.type === 'expense' || c.type === 'both') as cat}
-          <option value={cat.id}>{cat.name}</option>
-        {/each}
-      </select>
-    </div>
-    <div class="form-group">
-      <label class="form-label">Start Date</label>
-      <input type="date" class="form-input" bind:value={form.startDate} />
-    </div>
-    <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:0.886rem;">
-      <input type="checkbox" bind:checked={form.isActive} />
-      Active
-    </label>
-  </div>
-  {#snippet footer()}
-    <button class="btn btn-secondary" onclick={() => showModal = false}>Cancel</button>
-    <button class="btn btn-primary" onclick={handleSave} disabled={saving}>
-      {#if saving}<LoadingSpinner size={14} color="#fff" />{/if}
-      {editingBudget ? 'Save Changes' : 'Create Budget'}
-    </button>
-  {/snippet}
-</Modal>
+<!-- Modal: Create / Edit Budget -->
+<BudgetModal
+  open={showModal}
+  budgetToEdit={editingBudget}
+  onclose={() => (showModal = false)}
+  onSuccess={load}
+/>
 
 <Modal open={showDeleteModal} title="Delete Budget" onclose={() => showDeleteModal = false} size="sm">
   <p>Are you sure you want to delete this budget?</p>
