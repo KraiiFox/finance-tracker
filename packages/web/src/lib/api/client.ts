@@ -1,0 +1,596 @@
+const API_BASE = '/api';
+
+let accessToken: string | null = null;
+let refreshPromise: Promise<string | null> | null = null;
+
+export function setAccessToken(token: string | null) {
+  accessToken = token;
+}
+
+export function getAccessToken(): string | null {
+  return accessToken;
+}
+
+async function refreshAccessToken(): Promise<string | null> {
+  try {
+    const res = await fetch(`${API_BASE}/auth/refresh`, {
+      method: 'POST',
+      credentials: 'include',
+    });
+    if (!res.ok) {
+      accessToken = null;
+      return null;
+    }
+    const data = await res.json();
+    accessToken = data.accessToken;
+    return accessToken;
+  } catch {
+    accessToken = null;
+    return null;
+  }
+}
+
+async function request<T>(
+  method: string,
+  path: string,
+  body?: unknown,
+  opts?: { skipAuth?: boolean; isFormData?: boolean }
+): Promise<T> {
+  const headers: Record<string, string> = {};
+
+  if (!opts?.isFormData && body !== undefined) headers['Content-Type'] = 'application/json';
+  if (!opts?.skipAuth && accessToken) headers['Authorization'] = `Bearer ${accessToken}`;
+
+  let res = await fetch(`${API_BASE}${path}`, {
+    method,
+    headers,
+    credentials: 'include',
+    body: body ? JSON.stringify(body) : undefined,
+  });
+
+  // Token expired — try refresh once
+  if (res.status === 401 && !opts?.skipAuth) {
+    if (!refreshPromise) {
+      refreshPromise = refreshAccessToken().finally(() => { refreshPromise = null; });
+    }
+    const newToken = await refreshPromise;
+    if (newToken) {
+      headers['Authorization'] = `Bearer ${newToken}`;
+      res = await fetch(`${API_BASE}${path}`, {
+        method,
+        headers,
+        credentials: 'include',
+        body: body ? JSON.stringify(body) : undefined,
+      });
+    } else {
+      // Redirect to login
+      if (typeof window !== 'undefined') window.location.href = '/login';
+      throw new Error('Session expired');
+    }
+  }
+
+  if (res.status === 204) return undefined as T;
+
+  const data = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
+
+  if (!res.ok) {
+    throw new Error(data.error ?? data.message ?? `HTTP ${res.status}`);
+  }
+
+  return data as T;
+}
+
+export const api = {
+  get: <T>(path: string) => request<T>('GET', path),
+  post: <T>(path: string, body?: unknown) => request<T>('POST', path, body),
+  put: <T>(path: string, body?: unknown) => request<T>('PUT', path, body),
+  delete: <T>(path: string) => request<T>('DELETE', path),
+
+  // Auth
+  auth: {
+    login: (username: string, password: string) =>
+      request<{ accessToken: string; user: User }>('POST', '/auth/login', { username, password }, { skipAuth: true }),
+    register: (data: { username: string; password: string; displayName?: string; email?: string }) =>
+      request<{ accessToken: string; user: User }>('POST', '/auth/register', data, { skipAuth: true }),
+    logout: () => request<void>('POST', '/auth/logout'),
+    refresh: () => request<{ accessToken: string }>('POST', '/auth/refresh', undefined, { skipAuth: true }),
+    me: () => request<User>('GET', '/auth/me'),
+    changePassword: (currentPassword: string, newPassword: string) =>
+      request<void>('PUT', '/auth/change-password', { currentPassword, newPassword }),
+    updateProfile: (data: { displayName?: string; email?: string | null }) =>
+      request<void>('PUT', '/auth/profile', data),
+  },
+
+  // Transactions
+  transactions: {
+    list: (params?: TransactionQuery) =>
+      request<PaginatedResponse<Transaction>>('GET', `/transactions?${new URLSearchParams(params as Record<string, string>)}`),
+    get: (id: string) => request<Transaction>('GET', `/transactions/${id}`),
+    create: (data: TransactionInput) => request<Transaction>('POST', '/transactions', data),
+    update: (id: string, data: Partial<TransactionInput>) => request<Transaction>('PUT', `/transactions/${id}`, data),
+    delete: (id: string) => request<void>('DELETE', `/transactions/${id}`),
+  },
+
+  // Bills
+  bills: {
+    list: () => request<RecurringBill[]>('GET', '/bills'),
+    get: (id: string) => request<RecurringBill>('GET', `/bills/${id}`),
+    create: (data: BillInput) => request<RecurringBill>('POST', '/bills', data),
+    update: (id: string, data: Partial<BillInput>) => request<RecurringBill>('PUT', `/bills/${id}`, data),
+    delete: (id: string) => request<void>('DELETE', `/bills/${id}`),
+    markPaid: (id: string, date?: string) => request<{ bill: RecurringBill; transactionId: string }>('POST', `/bills/${id}/mark-paid`, { date }),
+  },
+
+  // Categories
+  categories: {
+    list: () => request<Category[]>('GET', '/categories'),
+    create: (data: CategoryInput) => request<Category>('POST', '/categories', data),
+    update: (id: string, data: Partial<CategoryInput>) => request<Category>('PUT', `/categories/${id}`, data),
+    delete: (id: string) => request<void>('DELETE', `/categories/${id}`),
+  },
+
+  // Budgets
+  budgets: {
+    list: () => request<Budget[]>('GET', '/budgets'),
+    create: (data: BudgetInput) => request<Budget>('POST', '/budgets', data),
+    update: (id: string, data: Partial<BudgetInput>) => request<Budget>('PUT', `/budgets/${id}`, data),
+    delete: (id: string) => request<void>('DELETE', `/budgets/${id}`),
+  },
+
+  // Analytics
+  analytics: {
+    summary: (period?: string) => request<AnalyticsSummary>('GET', `/analytics/summary${period ? `?period=${period}` : ''}`),
+    spendingByCategory: (params?: { period?: string; type?: string }) =>
+      request<SpendingByCategoryResponse>('GET', `/analytics/spending-by-category${params ? `?${new URLSearchParams(params as Record<string, string>)}` : ''}`),
+    trends: (months?: number) => request<TrendData[]>('GET', `/analytics/trends${months ? `?months=${months}` : ''}`),
+    insights: () => request<Insight[]>('GET', '/analytics/insights'),
+    sankey: (period?: string) => request<SankeyData>('GET', `/analytics/cashflow-sankey${period ? `?period=${period}` : ''}`),
+    daily: (from?: string, to?: string) =>
+      request<DailyData[]>('GET', `/analytics/daily${from ? `?from=${from}&to=${to}` : ''}`),
+    taxReport: (year?: number) => request<TaxReport>('GET', `/analytics/tax-report${year ? `?year=${year}` : ''}`),
+  },
+
+  // AI
+  ai: {
+    chat: (message: string, conversationId?: string) =>
+      request<AiChatResponse>('POST', '/ai/chat', { message, conversationId }),
+    chatStream: async (
+      message: string,
+      conversationId: string | undefined,
+      onEvent: (evt: { type: string; data: any }) => void
+    ) => {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (accessToken) headers['Authorization'] = `Bearer ${accessToken}`;
+
+      const res = await fetch('/api/ai/chat-stream', {
+        method: 'POST',
+        headers,
+        credentials: 'include',
+        body: JSON.stringify({ message, conversationId }),
+      });
+
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
+        throw new Error(errData.error || errData.message || `HTTP ${res.status}`);
+      }
+
+      const reader = res.body?.getReader();
+      if (!reader) throw new Error('Stream reading not supported');
+
+      const decoder = new TextDecoder();
+      let buffer = '';
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop() ?? '';
+
+        let currentEvent = 'message';
+        for (const line of lines) {
+          if (line.startsWith('event:')) {
+            currentEvent = line.slice(6).trim();
+          } else if (line.startsWith('data:')) {
+            const rawData = line.slice(5).trim();
+            if (rawData) {
+              try {
+                const parsed = JSON.parse(rawData);
+                onEvent({ type: currentEvent, data: parsed });
+              } catch {}
+            }
+          }
+        }
+      }
+    },
+    conversations: () => request<AiConversation[]>('GET', '/ai/conversations'),
+    getConversation: (id: string) => request<AiConversationDetail>('GET', `/ai/conversations/${id}`),
+    deleteConversation: (id: string) => request<void>('DELETE', `/ai/conversations/${id}`),
+  },
+
+  // Settings
+  settings: {
+    get: () => request<Settings>('GET', '/settings'),
+    update: (data: Partial<SettingsInput>) => request<Settings>('PUT', '/settings', data),
+  },
+
+  // API Keys
+  apiKeys: {
+    list: () => request<ApiKey[]>('GET', '/api-keys'),
+    create: (name: string) => request<ApiKeyCreated>('POST', '/api-keys', { name }),
+    delete: (id: string) => request<void>('DELETE', `/api-keys/${id}`),
+  },
+
+  // Webhooks
+  webhooks: {
+    list: () => request<Webhook[]>('GET', '/webhooks'),
+    create: (data: WebhookInput) => request<Webhook>('POST', '/webhooks', data),
+    update: (id: string, data: Partial<WebhookInput>) => request<Webhook>('PUT', `/webhooks/${id}`, data),
+    delete: (id: string) => request<void>('DELETE', `/webhooks/${id}`),
+    test: (id: string) => request<{ success: boolean }>('POST', `/webhooks/${id}/test`),
+  },
+
+  // Export
+  export: {
+    csv: (params?: { from?: string; to?: string }) => {
+      const url = `/api/export/csv${params ? `?${new URLSearchParams(params as Record<string, string>)}` : ''}`;
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = '';
+      // Set auth header via URL won't work for file download — use a fetch approach
+      return fetch(url, { headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {} })
+        .then(r => r.blob())
+        .then(blob => {
+          const url2 = URL.createObjectURL(blob);
+          a.href = url2;
+          a.click();
+          URL.revokeObjectURL(url2);
+        });
+    },
+    json: (params?: { from?: string; to?: string }) => {
+      const url = `/api/export/json${params ? `?${new URLSearchParams(params as Record<string, string>)}` : ''}`;
+      return fetch(url, { headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {} })
+        .then(r => r.blob())
+        .then(blob => {
+          const url2 = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url2;
+          a.download = 'transactions.json';
+          a.click();
+          URL.revokeObjectURL(url2);
+        });
+    },
+  },
+};
+
+// Types
+export interface User {
+  id: string;
+  username: string;
+  displayName: string;
+  email?: string | null;
+  createdAt?: string;
+}
+
+export interface Transaction {
+  id: string;
+  type: 'income' | 'expense';
+  amount: number;
+  currency: string;
+  description: string;
+  notes?: string | null;
+  date: string;
+  tags: string[];
+  categoryId?: string | null;
+  categoryName?: string | null;
+  categoryIcon?: string | null;
+  categoryColor?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TransactionInput {
+  type: 'income' | 'expense';
+  amount: number;
+  currency?: string;
+  description: string;
+  notes?: string;
+  date: string;
+  categoryId?: string | null;
+  tags?: string[];
+}
+
+export interface TransactionQuery {
+  page?: string;
+  limit?: string;
+  type?: string;
+  categoryId?: string;
+  from?: string;
+  to?: string;
+  search?: string;
+  minAmount?: string;
+  maxAmount?: string;
+  tag?: string;
+  sortBy?: 'date_desc' | 'date_asc' | 'amount_desc' | 'amount_asc';
+}
+
+export interface PaginatedResponse<T> {
+  data: T[];
+  pagination: { page: number; limit: number; total: number; totalPages: number };
+}
+
+export interface RecurringBill {
+  id: string;
+  name: string;
+  amount: number;
+  currency: string;
+  frequency: string;
+  nextDueDate: string;
+  lastPaidDate?: string | null;
+  notes?: string | null;
+  isActive: boolean;
+  autoLog: boolean;
+  categoryId?: string | null;
+  categoryName?: string | null;
+  categoryIcon?: string | null;
+  categoryColor?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface BillInput {
+  name: string;
+  amount: number;
+  currency?: string;
+  frequency: string;
+  nextDueDate: string;
+  categoryId?: string | null;
+  notes?: string;
+  isActive?: boolean;
+  autoLog?: boolean;
+}
+
+export interface SankeyNode {
+  categoryId?: string | null;
+  name: string;
+  color: string;
+  amount: number;
+  percentage: number;
+  items?: Array<{
+    id: string;
+    type: 'income' | 'expense';
+    description: string;
+    amount: number;
+    currency: string;
+    date: string;
+    categoryName?: string;
+  }>;
+}
+
+export interface SankeyData {
+  period: string;
+  totalIncome: number;
+  totalExpenses: number;
+  netSavings: number;
+  sources: SankeyNode[];
+  destinations: SankeyNode[];
+  currency?: string;
+}
+
+export interface Category {
+  id: string;
+  name: string;
+  icon: string;
+  color: string;
+  type: 'expense' | 'income' | 'both';
+  createdAt: string;
+}
+
+export interface CategoryInput {
+  name: string;
+  icon?: string;
+  color?: string;
+  type?: 'expense' | 'income' | 'both';
+}
+
+export interface Budget {
+  id: string;
+  name: string;
+  amount: number;
+  period: string;
+  startDate: string;
+  endDate?: string | null;
+  isActive: boolean;
+  categoryId?: string | null;
+  categoryName?: string | null;
+  categoryIcon?: string | null;
+  categoryColor?: string | null;
+  spent: number;
+  remaining: number;
+  percentage: number;
+  createdAt: string;
+}
+
+export interface BudgetInput {
+  name: string;
+  amount: number;
+  period?: string;
+  categoryId?: string | null;
+  startDate: string;
+  endDate?: string | null;
+  isActive?: boolean;
+}
+
+export interface AnalyticsSummary {
+  period: string;
+  dateRange: { start: string; end: string };
+  totalIncome: number;
+  totalExpenses: number;
+  netSavings: number;
+  savingsRate: number;
+  transactionCount: number;
+  upcomingBillsCount: number;
+  upcomingBillsTotal: number;
+  currency?: string;
+}
+
+export interface SpendingByCategory {
+  categoryId?: string | null;
+  categoryName?: string | null;
+  categoryIcon?: string | null;
+  categoryColor?: string | null;
+  total: number;
+  count: number;
+  percentage: number;
+}
+
+export interface SpendingByCategoryResponse {
+  data: SpendingByCategory[];
+  total: number;
+  currency?: string;
+}
+
+export interface TrendData {
+  month: string;
+  label: string;
+  income: number;
+  expenses: number;
+  net: number;
+  currency?: string;
+}
+
+export interface DailyData {
+  date: string;
+  income: number;
+  expenses: number;
+}
+
+export interface Insight {
+  type: 'positive' | 'warning' | 'info';
+  title: string;
+  message: string;
+  value: number;
+}
+
+export interface Settings {
+  id: string;
+  currency: string;
+  locale: string;
+  theme: 'dark' | 'light' | 'system';
+  aiProvider?: string | null;
+  aiEndpoint?: string | null;
+  aiModel?: string | null;
+  aiApiKey?: string | null;
+  timezone: string;
+  firstDayOfWeek: number;
+  notificationsEnabled: boolean;
+  updatedAt: string;
+}
+
+export interface SettingsInput {
+  currency?: string;
+  locale?: string;
+  theme?: 'dark' | 'light' | 'system';
+  aiProvider?: string | null;
+  aiEndpoint?: string | null;
+  aiModel?: string | null;
+  aiApiKey?: string | null;
+  timezone?: string;
+  firstDayOfWeek?: number;
+  notificationsEnabled?: boolean;
+}
+
+export interface ApiKey {
+  id: string;
+  name: string;
+  lastUsedAt?: string | null;
+  createdAt: string;
+}
+
+export interface ApiKeyCreated extends ApiKey {
+  key: string;
+  warning: string;
+}
+
+export interface Webhook {
+  id: string;
+  name: string;
+  url: string;
+  events: string[];
+  isActive: boolean;
+  lastTriggeredAt?: string | null;
+  createdAt: string;
+  secret?: string;
+}
+
+export interface WebhookInput {
+  name: string;
+  url: string;
+  events: string[];
+  isActive?: boolean;
+}
+
+export interface AiChatResponse {
+  conversationId: string;
+  message: string;
+  role: 'assistant';
+}
+
+export interface AiConversation {
+  id: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AiConversationDetail extends AiConversation {
+  messages: Array<{ role: 'user' | 'assistant'; content: string }>;
+}
+
+export interface TaxReport {
+  year: number;
+  taxpayer: {
+    name: string;
+    email: string;
+    ssn_tin: string | null;
+    lhdn_no_cukai: string | null;
+    businessName: string;
+    accountingMethod: string;
+  };
+  grossIncome: number;
+  totalExpenses: number;
+  totalDeductible: number;
+  netTaxableIncome: number;
+  deductibleItemCount: number;
+  irsScheduleC: {
+    formName: string;
+    formTitle: string;
+    department: string;
+    grossReceipts: number;
+    totalDeductions: number;
+    netProfitLoss: number;
+    categories: Record<string, number>;
+  };
+  lhdnFormB: {
+    formName: string;
+    formTitle: string;
+    department: string;
+    aggregateIncome: number;
+    personalRelief: number;
+    totalItemizedReliefs: number;
+    totalReliefsClaimed: number;
+    chargeableIncome: number;
+    reliefCategories: Record<string, number>;
+  };
+  deductibleTransactions: Array<{
+    id: string;
+    date: string;
+    description: string;
+    amount: number;
+    type: string;
+    categoryName: string | null;
+    irsCategory: string;
+    lhdnRelief: string;
+  }>;
+}

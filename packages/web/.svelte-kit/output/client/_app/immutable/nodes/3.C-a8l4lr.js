@@ -1,0 +1,1 @@
+import{a as s,f as i}from"../chunks/BUchRJRB.js";import{k as m,m as e}from"../chunks/DpB_vpmV.js";import{s as p}from"../chunks/DdU9-5pz.js";import"../chunks/B8xawBOG.js";import"../chunks/rXasjAn3.js";var l=i('<div class="auth-shell svelte-5bky5h"><!></div>');function c(r,t){var o=l(),a=m(o);p(a,()=>t.children),e(o),s(r,o)}export{c as component};
