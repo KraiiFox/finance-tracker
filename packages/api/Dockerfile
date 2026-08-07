@@ -11,6 +11,8 @@ RUN apk add --no-cache python3 make g++ && \
 
 FROM base AS build
 COPY --from=deps /app/node_modules ./node_modules
+COPY package.json ./
+RUN npm install --ignore-scripts
 COPY . .
 RUN npm run build
 

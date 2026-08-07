@@ -6,6 +6,7 @@
   import { api } from '$lib/api/client';
   import type { Category, Transaction, RecurringBill } from '$lib/api/client';
   import { toasts, settings as settingsStore } from '$lib/stores';
+  import { categoryIconEmoji } from './categoryIcons';
 
   interface Props {
     open: boolean;
@@ -57,20 +58,9 @@
       loadingCategories = false;
     }
   }
-  const LEGACY_ICON_MAP: Record<string, string> = {
-    'utensils': '🍔', 'food': '🍕', 'coffee': '☕', 'home': '🏠', 'car': '🚗',
-    'transit': '🚌', 'bus': '🚌', 'train': '🚆', 'plane': '✈️', 'shopping-bag': '🛒',
-    'shopping': '🛒', 'heart-pulse': '💊', 'health': '💊', 'clapperboard': '🎬',
-    'entertainment': '🍿', 'gamepad-2': '🎮', 'zap': '⚡', 'utilities': '⚡',
-    'repeat': '🔄', 'book-open': '📚', 'education': '🎓', 'briefcase': '💼',
-    'salary': '💰', 'income': '💸', 'laptop': '💻', 'tech': '💻', 'trending-up': '📈',
-    'wallet': '👛', 'gift': '🎁', 'phone': '📱', 'fuel': '⛽'
-  };
-
   function getCategoryEmoji(cat: Category): string {
-    if (!cat.icon || cat.icon === 'circle') return '';
-    if (LEGACY_ICON_MAP[cat.icon]) return LEGACY_ICON_MAP[cat.icon] + ' ';
-    return cat.icon + ' ';
+    const emoji = categoryIconEmoji(cat.icon);
+    return emoji ? emoji + ' ' : '';
   }
 
   let wasOpen = false;

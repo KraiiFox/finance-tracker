@@ -7,6 +7,7 @@
   import LoadingSpinner from '$lib/components/ui/LoadingSpinner.svelte';
   import TransactionModal from '$lib/components/ui/TransactionModal.svelte';
   import TagInput from '$lib/components/ui/TagInput.svelte';
+  import { categoryIconEmoji } from '$lib/components/ui/categoryIcons';
 
   let loading = $state(true);
   let transactions = $state<Transaction[]>([]);
@@ -325,8 +326,8 @@
                   {#if tx.categoryName}
                     {@const catObj = categories.find(c => c.id === tx.categoryId)}
                     <span class="badge badge-default" style="border-color:{tx.categoryColor || '#6366F1'}40;background:{tx.categoryColor || '#6366F1'}15;color:var(--color-text-primary);">
-                      {#if catObj?.icon && catObj.icon !== 'circle'}
-                        <span style="margin-right:4px;font-size:0.9em;">{catObj.icon}</span>
+                      {#if catObj && categoryIconEmoji(catObj.icon)}
+                        <span style="margin-right:4px;font-size:0.9em;">{categoryIconEmoji(catObj.icon)}</span>
                       {:else}
                         <span class="color-dot" style="background:{tx.categoryColor ?? '#6366F1'};width:6px;height:6px;"></span>
                       {/if}

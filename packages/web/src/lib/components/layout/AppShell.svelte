@@ -36,7 +36,6 @@
     display: flex;
     flex-direction: column;
     position: relative;
-    -webkit-overflow-scrolling: touch;
   }
 
   .content-inner {
@@ -65,7 +64,7 @@
       padding-top: 0;
       padding-bottom: 0;
       overflow-y: auto;
-      -webkit-overflow-scrolling: touch;
+      z-index: 200;
     }
   }
 </style>

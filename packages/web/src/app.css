@@ -780,6 +780,32 @@ tbody tr:hover { background: var(--color-bg-hover); }
     gap: 12px;
   }
 
+  .page-header {
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+
+  .page-actions {
+    max-width: 100%;
+  }
+
+  .tabs {
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    max-width: 100%;
+  }
+
+  .tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  .tab {
+    flex: 1 0 auto;
+    white-space: nowrap;
+  }
+
   .stat-card {
     padding: 14px 12px;
     gap: 8px;
@@ -807,6 +833,19 @@ tbody tr:hover { background: var(--color-bg-hover); }
   .active-filters-bar {
     flex-direction: column;
     align-items: flex-start;
+  }
+
+  /* Prevent iOS Safari from auto-zooming into form fields on focus.
+     Safari zooms when a focused input's font-size is below 16px. */
+  input,
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+  input::-webkit-input-placeholder,
+  select::-webkit-input-placeholder,
+  textarea::-webkit-input-placeholder {
+    font-size: 16px !important;
   }
 
   /* Mobile Touch Bottom Sheet for Modal */

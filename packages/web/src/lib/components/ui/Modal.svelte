@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { fade, fly } from 'svelte/transition';
+
   interface Props {
     open: boolean;
     title: string;
@@ -15,18 +17,67 @@
   }
 
   const maxWidths = { sm: '400px', md: '520px', lg: '720px' };
+
+  // Swipe down on the mobile sheet handle to dismiss
+  let sheetEl: HTMLDivElement | undefined = $state();
+  let dragging = false;
+  let startY = 0;
+  let dragY = 0;
+
+  function onDragStart(e: PointerEvent) {
+    if (typeof window !== 'undefined' && window.innerWidth > 768) return;
+    dragging = true;
+    startY = e.clientY;
+    dragY = 0;
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  }
+
+  function onDragMove(e: PointerEvent) {
+    if (!dragging || !sheetEl) return;
+    dragY = Math.max(0, e.clientY - startY);
+    sheetEl.style.transition = 'none';
+    sheetEl.style.transform = `translateY(${dragY}px)`;
+    sheetEl.style.opacity = String(Math.max(1 - dragY / 400, 0.5));
+  }
+
+  function onDragEnd() {
+    if (!dragging) return;
+    dragging = false;
+    if (sheetEl) {
+      sheetEl.style.transform = '';
+      sheetEl.style.opacity = '';
+      sheetEl.style.transition = '';
+    }
+    if (dragY > 90 && onclose) onclose();
+    dragY = 0;
+  }
 </script>
 
 <svelte:window onkeydown={handleKeydown} />
 
 {#if open}
-  <div
-    class="modal-overlay"
-    role="presentation"
-    onclick={(e) => e.target === e.currentTarget && onclose?.()}
-  >
-    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title-heading" style="max-width: {maxWidths[size]}">
-      <div class="mobile-sheet-handle"></div>
+  <div class="modal-overlay" transition:fade={{ duration: 160 }} role="presentation" onclick={(e) => e.target === e.currentTarget && onclose?.()}>
+    <div
+      bind:this={sheetEl}
+      class="modal"
+      transition:fly={{ y: 32, duration: 160 }}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="modal-title-heading"
+      style="max-width: {maxWidths[size]}"
+    >
+      <div
+        class="mobile-sheet-handle"
+        role="button"
+        aria-label="Close"
+        tabindex="0"
+        onpointerdown={onDragStart}
+        onpointermove={onDragMove}
+        onpointerup={onDragEnd}
+        onpointercancel={onDragEnd}
+        onkeydown={(e) => e.key === 'Enter' && onclose?.()}
+        onclick={(e) => e.stopPropagation()}
+      ></div>
       <div class="modal-header">
         <h3 id="modal-title-heading">{title}</h3>
         {#if onclose}
@@ -55,11 +106,13 @@
   @media (max-width: 768px) {
     .mobile-sheet-handle {
       display: block;
-      width: 36px;
-      height: 4px;
+      width: 56px;
+      height: 5px;
       background: var(--color-border-strong);
-      border-radius: 2px;
-      margin: 0 auto 12px auto;
+      border-radius: 3px;
+      margin: 0 auto 10px auto;
+      touch-action: none;
+      cursor: ns-resize;
     }
 
     .modal-body {

@@ -321,7 +321,7 @@
       <!-- Weekday headers -->
       <div class="cal-weekdays">
         {#each weekDays as day}
-          <div class="cal-weekday">{day}</div>
+          <div class="cal-weekday"><span class="wd-full">{day}</span><span class="wd-short">{day[0]}</span></div>
         {/each}
       </div>
 
@@ -655,6 +655,10 @@
     letter-spacing: 0.5px;
   }
 
+  .wd-short {
+    display: none;
+  }
+
   .cal-days-grid {
     display: grid;
     grid-template-columns: repeat(7, 1fr);
@@ -895,47 +899,188 @@
       padding: 12px;
       gap: 14px;
     }
+
+    .cal-title-group h1 {
+      font-size: 1.25rem;
+    }
+
+    .cal-title-group p {
+      font-size: 0.812rem;
+    }
+
     .cal-header {
       flex-direction: column;
-      align-items: flex-start;
+      align-items: stretch;
       gap: 10px;
     }
+
     .cal-nav-controls {
       width: 100%;
       justify-content: space-between;
     }
+
+    .cal-month-switcher {
+      flex: 1;
+    }
+
     .cal-month-label {
-      min-width: 120px;
+      flex: 1;
+      min-width: 0;
       padding: 0 4px;
       font-size: 0.95rem;
+      text-overflow: ellipsis;
+      overflow: hidden;
     }
-    .cal-days-grid {
-      grid-auto-rows: minmax(75px, auto);
+
+    /* Month stats: compact 2x2 grid */
+    .cal-stats-grid {
+      grid-template-columns: repeat(2, 1fr);
+      gap: 10px;
     }
-    .cal-day-cell {
-      padding: 4px;
-      min-height: 75px;
+
+    .stat-card.compact {
+      padding: 10px 12px;
     }
-    .chip-name {
+
+    .stat-value {
+      font-size: 1rem;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .stat-value.text-accent {
+      font-size: 0.875rem;
+    }
+
+    /* Filters: horizontally scrollable pills */
+    .cal-filter-bar {
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+      padding-bottom: 4px;
+      scrollbar-width: none;
+    }
+
+    .cal-filter-bar::-webkit-scrollbar {
       display: none;
     }
-    .cal-event-chip {
-      padding: 2px 4px;
-      font-size: 0.65rem;
+
+    .filter-label {
+      display: none;
     }
+
+    .pill-btn {
+      flex-shrink: 0;
+      padding: 6px 12px;
+      font-size: 0.786rem;
+    }
+
+    /* Calendar grid: compact touch-friendly cells */
+    .cal-grid-container {
+      border-radius: var(--radius-lg);
+    }
+
+    .cal-weekday {
+      padding: 8px 2px;
+      font-size: 0.66rem;
+    }
+
+    .wd-full {
+      display: none;
+    }
+
+    .wd-short {
+      display: block;
+    }
+
+    .cal-days-grid {
+      grid-auto-rows: 52px;
+      gap: 2px;
+      padding: 0 4px 6px 4px;
+    }
+
+    .cal-day-cell {
+      padding: 3px;
+      min-height: 0;
+      border: none;
+      border-radius: 8px;
+      gap: 2px;
+    }
+
+    .cal-day-cell.other-month {
+      opacity: 0.3;
+    }
+
+    .cal-day-header {
+      justify-content: center;
+    }
+
+    .cal-day-number {
+      width: 30px;
+      height: 30px;
+      font-size: 0.812rem;
+    }
+
+    /* No hover on touch; open the day instead */
+    .cal-quick-add-btn {
+      display: none;
+    }
+
+    /* Collapse chips into tiny color dots */
+    .cal-day-content {
+      flex-direction: row;
+      justify-content: center;
+      gap: 3px;
+      min-height: 6px;
+    }
+
+    .cal-event-chip {
+      width: 6px;
+      height: 6px;
+      padding: 0;
+      border: none;
+      border-radius: 50%;
+      font-size: 0;
+      flex: 0 0 auto;
+    }
+
+    .cal-event-chip * {
+      display: none;
+    }
+
+    .cal-event-chip.bill-chip {
+      background: #F59E0B;
+    }
+
+    .cal-event-chip.income-chip {
+      background: #10B981;
+    }
+
+    .cal-event-chip.expense-chip {
+      background: #EF4444;
+    }
+
+    /* Day modal refinements */
     .section-header-row {
       flex-wrap: wrap;
       gap: 8px;
     }
+
     .day-modal-summary {
       flex-direction: column;
       gap: 8px;
     }
+
     .day-item-card {
       padding: 10px 8px;
+      gap: 8px;
     }
+
     .item-right {
       gap: 6px;
+      flex-wrap: wrap;
+      justify-content: flex-end;
     }
   }
 </style>

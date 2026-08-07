@@ -122,7 +122,7 @@ export const categories = writable<Category[]>([]);
 export const insights = writable<Insight[]>([]);
 
 // UI state
-export const sidebarOpen = writable(true);
+export const sidebarOpen = writable(typeof window !== 'undefined' ? window.innerWidth > 768 : true);
 export const commandPaletteOpen = writable(false);
 export const selectedPeriod = writable<'weekly' | 'monthly' | 'quarterly' | 'yearly'>('monthly');
 

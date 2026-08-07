@@ -546,5 +546,66 @@
       font-weight: 700;
       flex-shrink: 0;
     }
+
+    .page-header {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 12px;
+    }
+
+    .page-header .page-actions {
+      max-width: 100%;
+    }
+
+    .page-header .tabs {
+      width: 100%;
+      overflow-x: auto;
+      flex-wrap: nowrap;
+      -webkit-overflow-scrolling: touch;
+      scrollbar-width: none;
+    }
+
+    .page-header .tabs::-webkit-scrollbar {
+      display: none;
+    }
+
+    .tab {
+      flex: 1 0 auto;
+      white-space: nowrap;
+      padding: 8px 16px;
+      min-height: 40px;
+      font-size: 0.812rem;
+    }
+
+    .doughnut-layout {
+      flex-direction: column;
+      align-items: center;
+      gap: 16px;
+    }
+
+    .doughnut-legend {
+      width: 100%;
+    }
+
+    .charts-row .card,
+    .bottom-row .card {
+      flex: 1 1 auto !important;
+      width: 100%;
+    }
+  }
+
+  @media (max-width: 420px) {
+    .grid-4 {
+      gap: 8px;
+    }
+
+    .doughnut-wrapper {
+      width: 150px;
+      height: 150px;
+    }
+
+    .stat-value {
+      font-size: 1rem;
+    }
   }
 </style>

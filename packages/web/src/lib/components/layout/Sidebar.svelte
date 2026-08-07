@@ -1,5 +1,6 @@
 <script lang="ts">
   import { page } from '$app/stores';
+  import { base } from '$app/paths';
   import { auth, sidebarOpen, commandPaletteOpen } from '$lib/stores';
   import { api, setAccessToken } from '$lib/api/client';
   import { goto } from '$app/navigation';
@@ -110,7 +111,7 @@
 <aside class="sidebar" class:collapsed={!$sidebarOpen} class:mobile-drawer-open={$sidebarOpen}>
   <div class="sidebar-brand">
     {#if $sidebarOpen}
-      <div class="brand-icon"></div>
+      <img class="brand-icon" src="{base}/favicon.svg" alt="Finance Tracker" />
       <span class="brand-name">Finance Tracker</span>
       <button
         type="button"
@@ -133,7 +134,7 @@
         title="Expand sidebar"
         aria-label="Expand sidebar"
       >
-        <div class="brand-icon"></div>
+      <img class="brand-icon" src="{base}/favicon.svg" alt="Finance Tracker" />
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" class="expand-chevron">
           <polyline points="9 18 15 12 9 6" />
         </svg>
@@ -216,7 +217,7 @@
 </aside>
 
 <!-- Mobile Bottom Navigation Bar -->
-<nav class="mobile-bottom-nav">
+<nav class="mobile-bottom-nav" class:more-open={showMoreSheet}>
   <a href="/dashboard" class="bottom-nav-item" class:active={isActive('/dashboard')}>
     <span class="bottom-nav-icon">{@render NavIcon('layout-dashboard')}</span>
     <span class="bottom-nav-label">Home</span>
@@ -347,9 +348,10 @@
   .brand-icon {
     width: 32px;
     height: 32px;
-    background: var(--color-accent);
     border-radius: 8px;
     flex-shrink: 0;
+    object-fit: cover;
+    display: block;
   }
 
   .expand-btn-collapsed {
@@ -505,12 +507,7 @@
     }
 
     .mobile-menu-btn {
-      color: var(--color-text-primary);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      padding: 8px;
-      border-radius: var(--radius-sm);
+      display: none;
     }
 
     .mobile-header-title {
@@ -577,6 +574,10 @@
       backdrop-filter: blur(18px);
       border-top: 1px solid var(--color-border-strong);
       z-index: 100;
+    }
+
+    .mobile-bottom-nav.more-open {
+      display: none;
     }
 
     .bottom-nav-item {
@@ -652,14 +653,14 @@
       display: flex;
       flex-direction: column;
       position: fixed;
-      bottom: 64px;
+      bottom: 0;
       left: 0;
       right: 0;
       max-height: 75vh;
       background: var(--color-bg-card);
       border-top: 1px solid var(--color-border-strong);
       border-radius: 24px 24px 0 0;
-      padding: 12px 16px 20px 16px;
+      padding: 12px 16px calc(20px + env(safe-area-inset-bottom, 0px)) 16px;
       z-index: 250;
       box-shadow: 0 -8px 24px rgba(0,0,0,0.6);
       overflow-y: auto;
