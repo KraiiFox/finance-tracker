@@ -4,6 +4,7 @@ import { db } from '../db/index.js';
 import { transactions, categories, recurringBills, budgets, users, settings } from '../db/schema.js';
 import { eq, and, gte, lte, sql, desc } from 'drizzle-orm';
 import { startOfPeriod, endOfPeriod } from '../utils/helpers.js';
+import { getUserCurrency, sumIntoCurrency, convertAmount } from '../services/currency.js';
 
 const analyticsRoutes: FastifyPluginAsync = async (fastify) => {
   // GET /api/analytics/summary
@@ -21,19 +22,23 @@ const analyticsRoutes: FastifyPluginAsync = async (fastify) => {
       lte(transactions.date, end),
     ];
 
-    const [income, expenses] = await Promise.all([
-      db.select({ total: sql<number>`COALESCE(SUM(amount), 0)` })
+    const userCurrency = await getUserCurrency(request.userId);
+
+    const [incomeRows, expenseRows] = await Promise.all([
+      db.select({ amount: transactions.amount, currency: transactions.currency })
         .from(transactions)
         .where(and(...conditions, eq(transactions.type, 'income')))
-        .get(),
-      db.select({ total: sql<number>`COALESCE(SUM(amount), 0)` })
+        .all(),
+      db.select({ amount: transactions.amount, currency: transactions.currency })
         .from(transactions)
         .where(and(...conditions, eq(transactions.type, 'expense')))
-        .get(),
+        .all(),
     ]);
 
-    const totalIncome = income?.total ?? 0;
-    const totalExpenses = expenses?.total ?? 0;
+    const [totalIncome, totalExpenses] = await Promise.all([
+      sumIntoCurrency(incomeRows, userCurrency),
+      sumIntoCurrency(expenseRows, userCurrency),
+    ]);
     const netSavings = totalIncome - totalExpenses;
     const savingsRate = totalIncome > 0 ? Math.round((netSavings / totalIncome) * 100) : 0;
 
@@ -56,8 +61,7 @@ const analyticsRoutes: FastifyPluginAsync = async (fastify) => {
       ))
       .all();
 
-    const userSetting = db.select({ currency: settings.currency }).from(settings).where(eq(settings.userId, request.userId)).get();
-    const userCurrency = userSetting?.currency || 'USD';
+    const upcomingBillsTotal = await sumIntoCurrency(upcomingBills, userCurrency);
 
     return reply.send({
       period: query.period,
@@ -68,7 +72,7 @@ const analyticsRoutes: FastifyPluginAsync = async (fastify) => {
       savingsRate,
       transactionCount: txCount?.count ?? 0,
       upcomingBillsCount: upcomingBills.length,
-      upcomingBillsTotal: upcomingBills.reduce((s, b) => s + b.amount, 0),
+      upcomingBillsTotal,
       currency: userCurrency,
     });
   });
@@ -83,13 +87,13 @@ const analyticsRoutes: FastifyPluginAsync = async (fastify) => {
     const start = startOfPeriod(query.period).toISOString().slice(0, 10);
     const end = endOfPeriod(query.period).toISOString().slice(0, 10);
 
-    const rows = db.select({
+    const rawRows = db.select({
       categoryId: transactions.categoryId,
       categoryName: categories.name,
       categoryIcon: categories.icon,
       categoryColor: categories.color,
-      total: sql<number>`COALESCE(SUM(${transactions.amount}), 0)`,
-      count: sql<number>`count(*)`,
+      amount: transactions.amount,
+      currency: transactions.currency,
     })
       .from(transactions)
       .leftJoin(categories, eq(transactions.categoryId, categories.id))
@@ -99,18 +103,45 @@ const analyticsRoutes: FastifyPluginAsync = async (fastify) => {
         gte(transactions.date, start),
         lte(transactions.date, end),
       ))
-      .groupBy(transactions.categoryId)
-      .orderBy(desc(sql`COALESCE(SUM(${transactions.amount}), 0)`))
       .all();
+
+    const userCurrency = await getUserCurrency(request.userId);
+
+    const byCategory = new Map<string | null, typeof rawRows>();
+    for (const r of rawRows) {
+      const key = r.categoryId;
+      const list = byCategory.get(key);
+      if (list) list.push(r);
+      else byCategory.set(key, [r]);
+    }
+
+    const rows: Array<{
+      categoryId: string | null;
+      categoryName: string | null;
+      categoryIcon: string | null;
+      categoryColor: string | null;
+      total: number;
+      count: number;
+    }> = [];
+    for (const [categoryId, list] of byCategory.entries()) {
+      const first = list[0];
+      const total = await sumIntoCurrency(list, userCurrency);
+      rows.push({
+        categoryId,
+        categoryName: first?.categoryName ?? null,
+        categoryIcon: first?.categoryIcon ?? null,
+        categoryColor: first?.categoryColor ?? null,
+        total,
+        count: list.length,
+      });
+    }
+    rows.sort((a, b) => b.total - a.total);
 
     const grandTotal = rows.reduce((s, r) => s + r.total, 0);
     const enriched = rows.map(r => ({
       ...r,
       percentage: grandTotal > 0 ? Math.round((r.total / grandTotal) * 100) : 0,
     }));
-
-    const userSetting = db.select({ currency: settings.currency }).from(settings).where(eq(settings.userId, request.userId)).get();
-    const userCurrency = userSetting?.currency || 'USD';
 
     return reply.send({ data: enriched, total: grandTotal, currency: userCurrency });
   });
@@ -136,22 +167,27 @@ const analyticsRoutes: FastifyPluginAsync = async (fastify) => {
       const end = `${year}-${month}-${String(lastDay).padStart(2, '0')}`;
 
       const [inc, exp] = await Promise.all([
-        db.select({ total: sql<number>`COALESCE(SUM(amount), 0)` })
+        db.select({ amount: transactions.amount, currency: transactions.currency })
           .from(transactions)
           .where(and(eq(transactions.userId, request.userId), eq(transactions.type, 'income'), gte(transactions.date, start), lte(transactions.date, end)))
-          .get(),
-        db.select({ total: sql<number>`COALESCE(SUM(amount), 0)` })
+          .all(),
+        db.select({ amount: transactions.amount, currency: transactions.currency })
           .from(transactions)
           .where(and(eq(transactions.userId, request.userId), eq(transactions.type, 'expense'), gte(transactions.date, start), lte(transactions.date, end)))
-          .get(),
+          .all(),
+      ]);
+
+      const [incomeTotal, expenseTotal] = await Promise.all([
+        sumIntoCurrency(inc, userCurrency),
+        sumIntoCurrency(exp, userCurrency),
       ]);
 
       results.push({
         month: `${year}-${month}`,
         label: d.toLocaleDateString('en-US', { month: 'short', year: '2-digit' }),
-        income: inc?.total ?? 0,
-        expenses: exp?.total ?? 0,
-        net: (inc?.total ?? 0) - (exp?.total ?? 0),
+        income: incomeTotal,
+        expenses: expenseTotal,
+        net: incomeTotal - expenseTotal,
         currency: userCurrency,
       });
     }
@@ -168,12 +204,13 @@ const analyticsRoutes: FastifyPluginAsync = async (fastify) => {
     const start = startOfPeriod(query.period).toISOString().slice(0, 10);
     const end = endOfPeriod(query.period).toISOString().slice(0, 10);
 
-    const [incomeRows, expenseRows, allTx] = await Promise.all([
+    const [incCat, expCat, allTx] = await Promise.all([
       db.select({
         categoryId: transactions.categoryId,
         name: sql<string>`COALESCE(${categories.name}, 'Other Income')`,
         color: sql<string>`COALESCE(${categories.color}, '#10B981')`,
-        total: sql<number>`COALESCE(SUM(${transactions.amount}), 0)`,
+        amount: transactions.amount,
+        currency: transactions.currency,
       })
         .from(transactions)
         .leftJoin(categories, eq(transactions.categoryId, categories.id))
@@ -183,13 +220,13 @@ const analyticsRoutes: FastifyPluginAsync = async (fastify) => {
           gte(transactions.date, start),
           lte(transactions.date, end),
         ))
-        .groupBy(transactions.categoryId)
         .all(),
       db.select({
         categoryId: transactions.categoryId,
         name: sql<string>`COALESCE(${categories.name}, 'Other Expenses')`,
         color: sql<string>`COALESCE(${categories.color}, '#EF4444')`,
-        total: sql<number>`COALESCE(SUM(${transactions.amount}), 0)`,
+        amount: transactions.amount,
+        currency: transactions.currency,
       })
         .from(transactions)
         .leftJoin(categories, eq(transactions.categoryId, categories.id))
@@ -199,7 +236,6 @@ const analyticsRoutes: FastifyPluginAsync = async (fastify) => {
           gte(transactions.date, start),
           lte(transactions.date, end),
         ))
-        .groupBy(transactions.categoryId)
         .all(),
       db.select({
         id: transactions.id,
@@ -222,26 +258,65 @@ const analyticsRoutes: FastifyPluginAsync = async (fastify) => {
         .all(),
     ]);
 
-    const totalIncome = incomeRows.reduce((s, r) => s + r.total, 0);
-    const totalExpenses = expenseRows.reduce((s, r) => s + r.total, 0);
+    const userCurrency = await getUserCurrency(request.userId);
+
+    const incomeRows: Array<{ categoryId: string | null; name: string; color: string; items: typeof allTx }> = [];
+    const incByCat = new Map<string | null, typeof incCat>();
+    for (const r of incCat) {
+      const list = incByCat.get(r.categoryId);
+      if (list) list.push(r);
+      else incByCat.set(r.categoryId, [r]);
+    }
+    for (const [categoryId, list] of incByCat.entries()) {
+      const first = list[0];
+      incomeRows.push({
+        categoryId,
+        name: String(first.name),
+        color: String(first.color),
+        items: allTx.filter(t => t.type === 'income' && (categoryId ? t.categoryId === categoryId : !t.categoryId)),
+      });
+    }
+
+    const expenseRows: Array<{ categoryId: string | null; name: string; color: string; items: typeof allTx }> = [];
+    const expByCat = new Map<string | null, typeof expCat>();
+    for (const r of expCat) {
+      const list = expByCat.get(r.categoryId);
+      if (list) list.push(r);
+      else expByCat.set(r.categoryId, [r]);
+    }
+    for (const [categoryId, list] of expByCat.entries()) {
+      const first = list[0];
+      expenseRows.push({
+        categoryId,
+        name: String(first.name),
+        color: String(first.color),
+        items: allTx.filter(t => t.type === 'expense' && (categoryId ? t.categoryId === categoryId : !t.categoryId)),
+      });
+    }
+
+    const incomeTotals = await Promise.all(incomeRows.map(g => sumIntoCurrency(g.items, userCurrency)));
+    const expenseTotals = await Promise.all(expenseRows.map(g => sumIntoCurrency(g.items, userCurrency)));
+
+    const totalIncome = incomeTotals.reduce((s, n) => s + n, 0);
+    const totalExpenses = expenseTotals.reduce((s, n) => s + n, 0);
     const netSavings = Math.max(0, totalIncome - totalExpenses);
 
-    const sources = incomeRows.map(r => ({
+    const sources = incomeRows.map((r, i) => ({
       categoryId: r.categoryId,
       name: r.name,
       color: r.color,
-      amount: r.total,
-      percentage: totalIncome > 0 ? Math.round((r.total / totalIncome) * 100) : 0,
-      items: allTx.filter(t => t.type === 'income' && (r.categoryId ? t.categoryId === r.categoryId : !t.categoryId)),
+      amount: incomeTotals[i],
+      percentage: totalIncome > 0 ? Math.round((incomeTotals[i] / totalIncome) * 100) : 0,
+      items: r.items,
     }));
 
-    const destinations = expenseRows.map(r => ({
+    const destinations = expenseRows.map((r, i) => ({
       categoryId: r.categoryId,
       name: r.name,
       color: r.color,
-      amount: r.total,
-      percentage: totalIncome > 0 ? Math.round((r.total / totalIncome) * 100) : 0,
-      items: allTx.filter(t => t.type === 'expense' && (r.categoryId ? t.categoryId === r.categoryId : !t.categoryId)),
+      amount: expenseTotals[i],
+      percentage: totalIncome > 0 ? Math.round((expenseTotals[i] / totalIncome) * 100) : 0,
+      items: r.items,
     }));
 
     if (netSavings > 0) {
@@ -254,9 +329,6 @@ const analyticsRoutes: FastifyPluginAsync = async (fastify) => {
         items: [],
       });
     }
-
-    const userSetting = db.select({ currency: settings.currency }).from(settings).where(eq(settings.userId, request.userId)).get();
-    const userCurrency = userSetting?.currency || 'USD';
 
     return reply.send({
       period: query.period,
@@ -278,20 +350,25 @@ const analyticsRoutes: FastifyPluginAsync = async (fastify) => {
     const lastMonthEnd = new Date(now.getFullYear(), now.getMonth(), 0).toISOString().slice(0, 10);
 
     const [thisExp, lastExp, thisInc, lastInc] = await Promise.all([
-      db.select({ total: sql<number>`COALESCE(SUM(amount), 0)` }).from(transactions)
-        .where(and(eq(transactions.userId, request.userId), eq(transactions.type, 'expense'), gte(transactions.date, thisMonthStart), lte(transactions.date, thisMonthEnd))).get(),
-      db.select({ total: sql<number>`COALESCE(SUM(amount), 0)` }).from(transactions)
-        .where(and(eq(transactions.userId, request.userId), eq(transactions.type, 'expense'), gte(transactions.date, lastMonthStart), lte(transactions.date, lastMonthEnd))).get(),
-      db.select({ total: sql<number>`COALESCE(SUM(amount), 0)` }).from(transactions)
-        .where(and(eq(transactions.userId, request.userId), eq(transactions.type, 'income'), gte(transactions.date, thisMonthStart), lte(transactions.date, thisMonthEnd))).get(),
-      db.select({ total: sql<number>`COALESCE(SUM(amount), 0)` }).from(transactions)
-        .where(and(eq(transactions.userId, request.userId), eq(transactions.type, 'income'), gte(transactions.date, lastMonthStart), lte(transactions.date, lastMonthEnd))).get(),
+      db.select({ amount: transactions.amount, currency: transactions.currency }).from(transactions)
+        .where(and(eq(transactions.userId, request.userId), eq(transactions.type, 'expense'), gte(transactions.date, thisMonthStart), lte(transactions.date, thisMonthEnd))).all(),
+      db.select({ amount: transactions.amount, currency: transactions.currency }).from(transactions)
+        .where(and(eq(transactions.userId, request.userId), eq(transactions.type, 'expense'), gte(transactions.date, lastMonthStart), lte(transactions.date, lastMonthEnd))).all(),
+      db.select({ amount: transactions.amount, currency: transactions.currency }).from(transactions)
+        .where(and(eq(transactions.userId, request.userId), eq(transactions.type, 'income'), gte(transactions.date, thisMonthStart), lte(transactions.date, thisMonthEnd))).all(),
+      db.select({ amount: transactions.amount, currency: transactions.currency }).from(transactions)
+        .where(and(eq(transactions.userId, request.userId), eq(transactions.type, 'income'), gte(transactions.date, lastMonthStart), lte(transactions.date, lastMonthEnd))).all(),
     ]);
 
+    const userCurrency = await getUserCurrency(request.userId);
+
     const insights = [];
-    const thisExpTotal = thisExp?.total ?? 0;
-    const lastExpTotal = lastExp?.total ?? 0;
-    const thisIncTotal = thisInc?.total ?? 0;
+
+    const [thisExpTotal, lastExpTotal, thisIncTotal] = await Promise.all([
+      sumIntoCurrency(thisExp, userCurrency),
+      sumIntoCurrency(lastExp, userCurrency),
+      sumIntoCurrency(thisInc, userCurrency),
+    ]);
 
     if (lastExpTotal > 0) {
       const diff = ((thisExpTotal - lastExpTotal) / lastExpTotal) * 100;
@@ -325,24 +402,38 @@ const analyticsRoutes: FastifyPluginAsync = async (fastify) => {
     }
 
     // Top spending category
-    const topCat = db.select({
+    const topCatRows = db.select({
+      categoryId: transactions.categoryId,
       categoryName: categories.name,
-      total: sql<number>`COALESCE(SUM(${transactions.amount}), 0)`,
+      amount: transactions.amount,
+      currency: transactions.currency,
     })
       .from(transactions)
       .leftJoin(categories, eq(transactions.categoryId, categories.id))
       .where(and(eq(transactions.userId, request.userId), eq(transactions.type, 'expense'), gte(transactions.date, thisMonthStart), lte(transactions.date, thisMonthEnd)))
-      .groupBy(transactions.categoryId)
-      .orderBy(desc(sql`COALESCE(SUM(${transactions.amount}), 0)`))
-      .limit(1)
-      .get();
+      .all();
 
-    if (topCat && topCat.total > 0) {
+    const topCatTotals = new Map<string | null, number>();
+    for (const r of topCatRows) {
+      const conv = await convertAmount(r.amount, r.currency ?? 'USD', userCurrency);
+      topCatTotals.set(r.categoryId, (topCatTotals.get(r.categoryId) ?? 0) + conv);
+    }
+    let topCatName: string | null = null;
+    let topCatTotal = 0;
+    for (const r of topCatRows) {
+      const t = topCatTotals.get(r.categoryId) ?? 0;
+      if (t > topCatTotal) {
+        topCatTotal = t;
+        topCatName = r.categoryName;
+      }
+    }
+
+    if (topCatTotal > 0) {
       insights.push({
         type: 'info',
         title: 'Top spending category',
-        message: `${topCat.categoryName ?? 'Uncategorized'} is your highest expense category this month.`,
-        value: topCat.total,
+        message: `${topCatName ?? 'Uncategorized'} is your highest expense category this month.`,
+        value: topCatTotal,
       });
     }
 
@@ -354,11 +445,8 @@ const analyticsRoutes: FastifyPluginAsync = async (fastify) => {
       .where(and(eq(recurringBills.userId, request.userId), eq(recurringBills.isActive, true), gte(recurringBills.nextDueDate, today), lte(recurringBills.nextDueDate, nextWeek)))
       .all();
 
-    const userSetting = db.select({ currency: settings.currency }).from(settings).where(eq(settings.userId, request.userId)).get();
-    const userCurrency = userSetting?.currency || 'USD';
-
     if (upcoming.length > 0) {
-      const total = upcoming.reduce((s, b) => s + b.amount, 0);
+      const total = await sumIntoCurrency(upcoming, userCurrency);
       insights.push({
         type: 'info',
         title: 'Bills due soon',
@@ -377,10 +465,13 @@ const analyticsRoutes: FastifyPluginAsync = async (fastify) => {
       to: z.string().default(endOfPeriod('monthly').toISOString().slice(0, 10)),
     }).parse(request.query);
 
+    const userCurrency = await getUserCurrency(request.userId);
+
     const rows = db.select({
       date: transactions.date,
       type: transactions.type,
-      total: sql<number>`SUM(amount)`,
+      amount: transactions.amount,
+      currency: transactions.currency,
     })
       .from(transactions)
       .where(and(
@@ -388,7 +479,6 @@ const analyticsRoutes: FastifyPluginAsync = async (fastify) => {
         gte(transactions.date, query.from),
         lte(transactions.date, query.to),
       ))
-      .groupBy(transactions.date, transactions.type)
       .orderBy(transactions.date)
       .all();
 
@@ -396,8 +486,9 @@ const analyticsRoutes: FastifyPluginAsync = async (fastify) => {
     const byDate: Record<string, { date: string; income: number; expenses: number }> = {};
     for (const row of rows) {
       if (!byDate[row.date]) byDate[row.date] = { date: row.date, income: 0, expenses: 0 };
-      if (row.type === 'income') byDate[row.date].income = row.total;
-      else byDate[row.date].expenses = row.total;
+      const conv = await convertAmount(row.amount, row.currency ?? 'USD', userCurrency);
+      if (row.type === 'income') byDate[row.date].income += conv;
+      else byDate[row.date].expenses += conv;
     }
 
     return reply.send(Object.values(byDate).sort((a, b) => a.date.localeCompare(b.date)));
@@ -421,19 +512,22 @@ const analyticsRoutes: FastifyPluginAsync = async (fastify) => {
       tags: transactions.tags,
       categoryId: transactions.categoryId,
       categoryName: categories.name,
+      currency: transactions.currency,
     })
       .from(transactions)
       .leftJoin(categories, eq(transactions.categoryId, categories.id))
       .where(and(eq(transactions.userId, request.userId), gte(transactions.date, start), lte(transactions.date, end)))
       .all();
 
+    const userCurrency = await getUserCurrency(request.userId);
+
     const parsed = allTx.map(t => ({ ...t, tags: JSON.parse(t.tags as string) }));
 
     const incomeTx = parsed.filter(t => t.type === 'income');
     const expenseTx = parsed.filter(t => t.type === 'expense');
 
-    const grossIncome = incomeTx.reduce((s, t) => s + t.amount, 0);
-    const totalExpenses = expenseTx.reduce((s, t) => s + t.amount, 0);
+    const grossIncome = await sumIntoCurrency(incomeTx, userCurrency);
+    const totalExpenses = await sumIntoCurrency(expenseTx, userCurrency);
 
     // Classify Deductible Items with IRS Schedule C line codes & LHDN Relief codes
     const deductibleTransactions = expenseTx.filter(t => {
@@ -472,19 +566,21 @@ const analyticsRoutes: FastifyPluginAsync = async (fastify) => {
       };
     });
 
-    const totalDeductible = deductibleTransactions.reduce((s, t) => s + t.amount, 0);
+    const totalDeductible = await sumIntoCurrency(deductibleTransactions, userCurrency);
 
     // IRS Schedule C Categorized Breakdown
-    const irsBreakdown = deductibleTransactions.reduce((acc: Record<string, number>, t) => {
-      acc[t.irsCategory] = (acc[t.irsCategory] || 0) + t.amount;
-      return acc;
-    }, {});
+    const irsBreakdown: Record<string, number> = {};
+    for (const t of deductibleTransactions) {
+      const conv = await convertAmount(t.amount, t.currency ?? 'USD', userCurrency);
+      irsBreakdown[t.irsCategory] = (irsBreakdown[t.irsCategory] || 0) + conv;
+    }
 
     // LHDN Form B/BE Categorized Breakdown
-    const lhdnBreakdown = deductibleTransactions.reduce((acc: Record<string, number>, t) => {
-      acc[t.lhdnRelief] = (acc[t.lhdnRelief] || 0) + t.amount;
-      return acc;
-    }, {});
+    const lhdnBreakdown: Record<string, number> = {};
+    for (const t of deductibleTransactions) {
+      const conv = await convertAmount(t.amount, t.currency ?? 'USD', userCurrency);
+      lhdnBreakdown[t.lhdnRelief] = (lhdnBreakdown[t.lhdnRelief] || 0) + conv;
+    }
 
     // LHDN Personal Relief (Standard individual relief)
     const lhdnPersonalRelief = 9000;

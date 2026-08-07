@@ -5,6 +5,7 @@ import { aiConversations, settings, transactions, categories, recurringBills, bu
 import { eq, and, gte, lte, sql, desc, like } from 'drizzle-orm';
 import { generateId, now, startOfPeriod, endOfPeriod, addPeriod, todayString } from '../utils/helpers.js';
 import { triggerWebhooks } from '../services/webhooks.js';
+import { getUserCurrency, sumIntoCurrency } from '../services/currency.js';
 import OpenAI from 'openai';
 
 const SYSTEM_PROMPT = `You are an advanced, autonomous personal finance manager embedded in a secure financial tracking application.
@@ -301,10 +302,11 @@ async function executeTool(userId: string, name: string, args: Record<string, an
     const start = startOfPeriod(period).toISOString().slice(0, 10);
     const end = endOfPeriod(period).toISOString().slice(0, 10);
 
-    const rows = db.select({
+    const raw = db.select({
+      categoryId: transactions.categoryId,
       categoryName: categories.name,
-      total: sql<number>`COALESCE(SUM(${transactions.amount}), 0)`,
-      count: sql<number>`count(*)`,
+      amount: transactions.amount,
+      currency: transactions.currency,
     })
       .from(transactions)
       .leftJoin(categories, eq(transactions.categoryId, categories.id))
@@ -314,14 +316,32 @@ async function executeTool(userId: string, name: string, args: Record<string, an
         gte(transactions.date, start),
         lte(transactions.date, end),
       ))
-      .groupBy(transactions.categoryId)
-      .orderBy(desc(sql`COALESCE(SUM(${transactions.amount}), 0)`))
       .all();
+
+    const userCurrency = await getUserCurrency(userId);
+    const byCat = new Map<string | null, typeof raw>();
+    for (const r of raw) {
+      const list = byCat.get(r.categoryId);
+      if (list) list.push(r);
+      else byCat.set(r.categoryId, [r]);
+    }
+
+    const rows: Array<{ categoryId: string | null; categoryName: string | null; total: number; count: number }> = [];
+    for (const [categoryId, list] of byCat.entries()) {
+      rows.push({
+        categoryId,
+        categoryName: list[0]?.categoryName ?? null,
+        total: await sumIntoCurrency(list, userCurrency),
+        count: list.length,
+      });
+    }
+    rows.sort((a, b) => b.total - a.total);
 
     const grandTotal = rows.reduce((s, r) => s + r.total, 0);
     return {
       period,
       type,
+      currency: userCurrency,
       grandTotal,
       categories: rows.map(r => ({
         ...r,
@@ -331,8 +351,7 @@ async function executeTool(userId: string, name: string, args: Record<string, an
   }
 
   if (name === 'get_monthly_trends') {
-    const userSetting = db.select({ currency: settings.currency }).from(settings).where(eq(settings.userId, userId)).get();
-    const userCurrency = userSetting?.currency || 'USD';
+    const userCurrency = await getUserCurrency(userId);
     const months = Math.min(args.months || 6, 24);
 
     const results = [];
@@ -347,14 +366,16 @@ async function executeTool(userId: string, name: string, args: Record<string, an
       const end = `${year}-${month}-${String(lastDay).padStart(2, '0')}`;
 
       const [inc, exp] = await Promise.all([
-        db.select({ total: sql<number>`COALESCE(SUM(amount), 0)` }).from(transactions)
-          .where(and(eq(transactions.userId, userId), eq(transactions.type, 'income'), gte(transactions.date, start), lte(transactions.date, end))).get(),
-        db.select({ total: sql<number>`COALESCE(SUM(amount), 0)` }).from(transactions)
-          .where(and(eq(transactions.userId, userId), eq(transactions.type, 'expense'), gte(transactions.date, start), lte(transactions.date, end))).get(),
+        db.select({ amount: transactions.amount, currency: transactions.currency }).from(transactions)
+          .where(and(eq(transactions.userId, userId), eq(transactions.type, 'income'), gte(transactions.date, start), lte(transactions.date, end))).all(),
+        db.select({ amount: transactions.amount, currency: transactions.currency }).from(transactions)
+          .where(and(eq(transactions.userId, userId), eq(transactions.type, 'expense'), gte(transactions.date, start), lte(transactions.date, end))).all(),
       ]);
 
-      const income = inc?.total ?? 0;
-      const expenses = exp?.total ?? 0;
+      const [income, expenses] = await Promise.all([
+        sumIntoCurrency(inc, userCurrency),
+        sumIntoCurrency(exp, userCurrency),
+      ]);
       const net = income - expenses;
       results.push({
         month: `${year}-${month}`,
@@ -410,8 +431,25 @@ async function executeTool(userId: string, name: string, args: Record<string, an
       .where(eq(budgets.userId, userId))
       .all();
 
-    return rows.map(b => {
-      if (!b.isActive) return { ...b, spent: 0, remaining: b.amount, percentage: 0 };
+    const userCurrency = await getUserCurrency(userId);
+    const result: Array<{
+      id: string;
+      name: string;
+      amount: number;
+      period: string;
+      isActive: boolean;
+      categoryId: string | null;
+      categoryName: string | null;
+      spent: number;
+      remaining: number;
+      percentage: number;
+    }> = [];
+
+    for (const b of rows) {
+      if (!b.isActive) {
+        result.push({ ...b, spent: 0, remaining: b.amount, percentage: 0 });
+        continue;
+      }
       const start = startOfPeriod(b.period).toISOString().slice(0, 10);
       const end = endOfPeriod(b.period).toISOString().slice(0, 10);
 
@@ -423,16 +461,17 @@ async function executeTool(userId: string, name: string, args: Record<string, an
       ];
       if (b.categoryId) conditions.push(eq(transactions.categoryId, b.categoryId));
 
-      const res = db.select({ total: sql<number>`COALESCE(SUM(amount), 0)` })
+      const res = db.select({ amount: transactions.amount, currency: transactions.currency })
         .from(transactions)
         .where(and(...conditions))
-        .get();
+        .all();
 
-      const spent = res?.total ?? 0;
+      const spent = await sumIntoCurrency(res, userCurrency);
       const remaining = Math.max(0, b.amount - spent);
       const percentage = Math.min(100, Math.round((spent / b.amount) * 100));
-      return { ...b, spent, remaining, percentage };
-    });
+      result.push({ ...b, spent, remaining, percentage });
+    }
+    return result;
   }
 
   // 2. MUTATION & MANAGEMENT TOOLS
@@ -665,6 +704,7 @@ async function executeTool(userId: string, name: string, args: Record<string, an
 
     const rows = db.select({
       amount: transactions.amount,
+      currency: transactions.currency,
       type: transactions.type,
       tags: transactions.tags,
       categoryName: categories.name,
@@ -674,15 +714,17 @@ async function executeTool(userId: string, name: string, args: Record<string, an
       .where(and(eq(transactions.userId, userId), gte(transactions.date, start), lte(transactions.date, end)))
       .all();
 
-    const grossIncome = rows.filter(r => r.type === 'income').reduce((s, r) => s + r.amount, 0);
-    const totalExpenses = rows.filter(r => r.type === 'expense').reduce((s, r) => s + r.amount, 0);
+    const userCurrency = await getUserCurrency(userId);
+
+    const grossIncome = await sumIntoCurrency(rows.filter(r => r.type === 'income'), userCurrency);
+    const totalExpenses = await sumIntoCurrency(rows.filter(r => r.type === 'expense'), userCurrency);
     const deductibles = rows.filter(r => r.type === 'expense' && (
       r.categoryName?.toLowerCase().includes('health') ||
       r.categoryName?.toLowerCase().includes('business') ||
       // Parse the JSON tags array before checking for the 'tax' tag
       (JSON.parse(r.tags as string) as string[]).some(t => t.toLowerCase().includes('tax'))
     ));
-    const totalDeductible = deductibles.reduce((s, r) => s + r.amount, 0);
+    const totalDeductible = await sumIntoCurrency(deductibles, userCurrency);
 
     return {
       year: yr,

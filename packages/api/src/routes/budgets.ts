@@ -2,8 +2,9 @@ import { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { db } from '../db/index.js';
 import { budgets, transactions, categories } from '../db/schema.js';
-import { eq, and, gte, lte, sql } from 'drizzle-orm';
+import { eq, and, gte, lte } from 'drizzle-orm';
 import { generateId, now, startOfPeriod, endOfPeriod } from '../utils/helpers.js';
+import { getUserCurrency, sumIntoCurrency } from '../services/currency.js';
 
 const BudgetSchema = z.object({
   name: z.string().min(1).max(200),
@@ -57,10 +58,12 @@ const budgetRoutes: FastifyPluginAsync = async (fastify) => {
 
       // Build a lookup: `${period}:${categoryId|'all'}` -> spent amount
       const spentMap = new Map<string, number>();
+      const userCurrency = await getUserCurrency(request.userId);
       for (const [period, { start, end }] of periodMap.entries()) {
-        const spendingRows = db.select({
+        const rows = db.select({
           categoryId: transactions.categoryId,
-          total: sql<number>`COALESCE(SUM(amount), 0)`,
+          amount: transactions.amount,
+          currency: transactions.currency,
         })
           .from(transactions)
           .where(and(
@@ -69,14 +72,20 @@ const budgetRoutes: FastifyPluginAsync = async (fastify) => {
             gte(transactions.date, start),
             lte(transactions.date, end),
           ))
-          .groupBy(transactions.categoryId)
           .all();
 
-        // Total across all categories for budgets without a category filter
-        const totalForPeriod = spendingRows.reduce((s, r) => s + r.total, 0);
+        const byCategory = new Map<string | null, typeof rows>();
+        for (const r of rows) {
+          const list = byCategory.get(r.categoryId);
+          if (list) list.push(r);
+          else byCategory.set(r.categoryId, [r]);
+        }
+
+        const totalForPeriod = await sumIntoCurrency(rows, userCurrency);
         spentMap.set(`${period}:all`, totalForPeriod);
-        for (const row of spendingRows) {
-          spentMap.set(`${period}:${row.categoryId ?? 'null'}`, row.total);
+        for (const [categoryId, list] of byCategory.entries()) {
+          const total = await sumIntoCurrency(list, userCurrency);
+          spentMap.set(`${period}:${categoryId ?? 'null'}`, total);
         }
       }
 

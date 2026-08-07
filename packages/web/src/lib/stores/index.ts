@@ -151,8 +151,11 @@ export function formatCurrency(amount: number, curr?: string, loc?: string): str
   let finalCurr = nativeCurr;
 
   if (isAuto && nativeCurr && nativeCurr !== targetCurr) {
-    finalAmount = convertCurrency(amount, nativeCurr, targetCurr);
-    finalCurr = targetCurr;
+    const converted = convertCurrency(amount, nativeCurr, targetCurr);
+    if (converted != null) {
+      finalAmount = converted;
+      finalCurr = targetCurr;
+    }
   }
 
   try {

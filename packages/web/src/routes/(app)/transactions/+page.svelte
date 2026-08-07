@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { page } from '$app/stores';
   import { api } from '$lib/api/client';
   import type { Transaction, Category, PaginatedResponse } from '$lib/api/client';
   import { toasts, formatCurrency, formatDate, formatAmountWithConversion, settings as settingsStore } from '$lib/stores';
@@ -13,9 +14,10 @@
   let transactions = $state<Transaction[]>([]);
   let categories = $state<Category[]>([]);
   let pagination = $state({ page: 1, limit: 50, total: 0, totalPages: 1 });
+  let pageSize = $state(50);
 
   // Filters & Sorting
-  let search = $state('');
+  let search = $state($page.url.searchParams.get('search') ?? '');
   let filterType = $state('');
   let filterCategory = $state('');
   let filterFrom = $state('');
@@ -52,7 +54,7 @@
     try {
       const params: Record<string, string> = {
         page: String(currentPage),
-        limit: '50',
+        limit: String(pageSize),
       };
       if (search) params.search = search;
       if (filterType) params.type = filterType;
@@ -81,10 +83,45 @@
     load();
   });
 
+  // React to URL search param changes (e.g. from the command palette's
+  // "search transactions" results, which navigate to /transactions?search=...)
+  $effect(() => {
+    const urlSearch = $page.url.searchParams.get('search') ?? '';
+    if (urlSearch !== search) {
+      search = urlSearch;
+      currentPage = 1;
+      load();
+    }
+  });
+
   onMount(async () => {
     categories = await api.categories.list();
     await load();
   });
+
+  function goToPage(page: number) {
+    const totalPages = pagination.totalPages ?? 1;
+    const clamped = Math.max(1, Math.min(page, totalPages));
+    if (clamped === currentPage) return;
+    currentPage = clamped;
+    load();
+  }
+
+  function changePageSize() {
+    currentPage = 1;
+    load();
+  }
+
+  function pageList(): number[] {
+    const totalPages = pagination.totalPages ?? 1;
+    const size = 5;
+    let start = Math.max(1, currentPage - Math.floor(size / 2));
+    const end = Math.min(totalPages, start + size - 1);
+    start = Math.max(1, end - size + 1);
+    const pages: number[] = [];
+    for (let p = start; p <= end; p++) pages.push(p);
+    return pages;
+  }
 
   function applyDatePreset(preset: string) {
     datePreset = preset;
@@ -412,25 +449,65 @@
       </div>
 
       <!-- Pagination -->
-      {#if pagination.totalPages > 1}
-        <div style="display:flex;align-items:center;justify-content:space-between;padding:16px 20px;border-top:1px solid var(--color-border);">
-          <span class="text-sm text-muted">
-            Page {pagination.page} of {pagination.totalPages} ({pagination.total} total)
-          </span>
-          <div style="display:flex;gap:8px;">
+      <div class="pagination-bar">
+        <div class="pagination-info text-sm text-muted">
+          <span>Showing {((pagination.page - 1) * pagination.limit) + 1}-{Math.min(pagination.page * pagination.limit, pagination.total)} of {pagination.total}</span>
+          <label class="pagination-per-page">
+            Per page
+            <select
+              class="form-input pagination-size"
+              bind:value={pageSize}
+              onchange={changePageSize}
+            >
+              <option value={25}>25</option>
+              <option value={50}>50</option>
+              <option value={100}>100</option>
+              <option value={200}>200</option>
+            </select>
+          </label>
+        </div>
+
+        {#if pagination.totalPages > 1}
+          <nav class="pagination-nav" aria-label="Pagination">
             <button
               class="btn btn-secondary btn-sm"
               disabled={currentPage <= 1}
-              onclick={() => { currentPage--; load(); }}
-            >Previous</button>
+              onclick={() => goToPage(1)}
+              title="First page"
+            >&laquo;</button>
+            <button
+              class="btn btn-secondary btn-sm"
+              disabled={currentPage <= 1}
+              onclick={() => goToPage(currentPage - 1)}
+            >&lsaquo;</button>
+
+            {#if (pageList()[0] ?? 1) > 1}
+              <span class="pagination-ellipsis">…</span>
+            {/if}
+            {#each pageList() as page}
+              <button
+                class="btn btn-sm {page === currentPage ? 'btn-primary' : 'btn-secondary'}"
+                onclick={() => goToPage(page)}
+              >{page}</button>
+            {/each}
+            {#if (pageList().at(-1) ?? 1) < (pagination.totalPages ?? 1)}
+              <span class="pagination-ellipsis">…</span>
+            {/if}
+
             <button
               class="btn btn-secondary btn-sm"
               disabled={currentPage >= pagination.totalPages}
-              onclick={() => { currentPage++; load(); }}
+              onclick={() => goToPage(currentPage + 1)}
             >Next</button>
-          </div>
-        </div>
-      {/if}
+            <button
+              class="btn btn-secondary btn-sm"
+              disabled={currentPage >= pagination.totalPages}
+              onclick={() => goToPage(pagination.totalPages)}
+              title="Last page"
+            >&raquo;</button>
+          </nav>
+        {/if}
+      </div>
     {/if}
   </div>
 </div>
@@ -545,6 +622,52 @@
     .mobile-tx-actions {
       display: flex;
       gap: 4px;
+    }
+  }
+
+  .pagination-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px;
+    padding: 16px 20px;
+    border-top: 1px solid var(--color-border);
+  }
+
+  .pagination-info {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .pagination-per-page {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .pagination-size {
+    width: auto;
+    min-width: 72px;
+    padding: 4px 8px;
+  }
+
+  .pagination-nav {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: wrap;
+  }
+
+  .pagination-ellipsis {
+    padding: 0 4px;
+    color: var(--color-text-muted);
+  }
+
+  @media (max-width: 640px) {
+    .pagination-bar {
+      justify-content: center;
     }
   }
 </style>

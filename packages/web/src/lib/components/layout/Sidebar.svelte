@@ -424,17 +424,38 @@
     transition: all var(--transition);
     white-space: nowrap;
     cursor: pointer;
+    position: relative;
+    will-change: transform;
+  }
+
+  /* Growing accent indicator that slides in on the active item */
+  .nav-item::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 3px;
+    height: 0;
+    border-radius: 3px;
+    background: var(--color-accent);
+    transition: height var(--transition) var(--ease-spring);
   }
 
   .nav-item:hover {
     background: var(--color-bg-hover);
     color: var(--color-text-primary);
+    transform: translateX(2px);
   }
 
   .nav-item.active {
     background: var(--color-accent-subtle);
     color: var(--color-accent);
   }
+
+  .nav-item.active::before { height: 60%; }
+
+  .nav-item.active .nav-icon { animation: navPop 0.25s var(--ease-spring); }
 
   .nav-icon {
     width: 20px;
@@ -611,6 +632,8 @@
     .bottom-nav-item.active {
       color: var(--color-accent);
     }
+
+    .bottom-nav-item.active .bottom-nav-icon { animation: navPop 0.3s var(--ease-spring); }
 
     .bottom-nav-icon {
       display: flex;

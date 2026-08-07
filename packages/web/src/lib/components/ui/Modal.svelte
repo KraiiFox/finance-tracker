@@ -51,12 +51,24 @@
     if (dragY > 90 && onclose) onclose();
     dragY = 0;
   }
+
+  // Teleport the overlay to <body> so it is never clipped or boxed in by a
+  // transformed/fixed/overflow scroll container (e.g. .main-content), which on
+  // iOS Safari otherwise traps page modals behind the bottom navigation bar.
+  function mountToBody(node: HTMLElement) {
+    document.body.appendChild(node);
+    return {
+      destroy() {
+        if (node.parentNode === document.body) node.remove();
+      },
+    };
+  }
 </script>
 
 <svelte:window onkeydown={handleKeydown} />
 
 {#if open}
-  <div class="modal-overlay" transition:fade={{ duration: 160 }} role="presentation" onclick={(e) => e.target === e.currentTarget && onclose?.()}>
+  <div class="modal-overlay" use:mountToBody transition:fade={{ duration: 160 }} role="presentation" onclick={(e) => e.target === e.currentTarget && onclose?.()}>
     <div
       bind:this={sheetEl}
       class="modal"

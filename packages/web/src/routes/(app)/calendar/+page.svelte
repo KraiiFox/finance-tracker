@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { api } from '$lib/api/client';
   import type { Transaction, RecurringBill, Category } from '$lib/api/client';
-  import { toasts, formatCurrency, autoConvert, activeTargetCurrency, settings as settingsStore } from '$lib/stores';
+  import { toasts, formatCurrency, convertCurrency, autoConvert, activeTargetCurrency, settings as settingsStore } from '$lib/stores';
   import LoadingSpinner from '$lib/components/ui/LoadingSpinner.svelte';
   import Modal from '$lib/components/ui/Modal.svelte';
   import TransactionModal from '$lib/components/ui/TransactionModal.svelte';
@@ -156,6 +156,13 @@
     );
   }
 
+  let targetCurrency = $derived($activeTargetCurrency);
+
+  // Convert an amount from its stored currency into the user's display currency.
+  function toTarget(amount: number, currency?: string | null): number {
+    return convertCurrency(amount, currency || 'USD', targetCurrency) ?? amount;
+  }
+
   // Get data for a specific date string (YYYY-MM-DD)
   function getDayData(dateStr: string) {
     const dayTx = transactions.filter(t => t.date === dateStr);
@@ -164,8 +171,8 @@
     const incomeTx = dayTx.filter(t => t.type === 'income');
     const expenseTx = dayTx.filter(t => t.type === 'expense');
 
-    const totalIncome = incomeTx.reduce((sum, t) => sum + t.amount, 0);
-    const totalExpense = expenseTx.reduce((sum, t) => sum + t.amount, 0);
+    const totalIncome = incomeTx.reduce((sum, t) => sum + toTarget(t.amount, t.currency), 0);
+    const totalExpense = expenseTx.reduce((sum, t) => sum + toTarget(t.amount, t.currency), 0);
 
     return {
       transactions: dayTx,
@@ -185,8 +192,8 @@
       return year === currentYear && month === currentMonth;
     });
 
-    const income = monthTx.filter(t => t.type === 'income').reduce((s, t) => s + t.amount, 0);
-    const expense = monthTx.filter(t => t.type === 'expense').reduce((s, t) => s + t.amount, 0);
+    const income = monthTx.filter(t => t.type === 'income').reduce((s, t) => s + toTarget(t.amount, t.currency), 0);
+    const expense = monthTx.filter(t => t.type === 'expense').reduce((s, t) => s + toTarget(t.amount, t.currency), 0);
     const monthBills = bills.filter(b => {
       if (!b.isActive || !b.nextDueDate) return false;
       const { year, month } = parseYearMonth(b.nextDueDate);
@@ -198,7 +205,7 @@
       expense,
       net: income - expense,
       billsCount: monthBills.length,
-      billsTotal: monthBills.reduce((s, b) => s + b.amount, 0),
+      billsTotal: monthBills.reduce((s, b) => s + toTarget(b.amount, b.currency), 0),
     };
   });
 

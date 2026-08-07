@@ -4,7 +4,7 @@
 
 <div class="toaster">
   {#each $toasts as toast (toast.id)}
-    <div class="toast toast-{toast.type} animate-slide-in">
+    <div class="toast toast-{toast.type}">
       <div class="toast-icon">
         {#if toast.type === 'success'}
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">

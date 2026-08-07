@@ -182,6 +182,7 @@
   $effect(() => {
     const q = query.trim();
     if (searchTimeout) clearTimeout(searchTimeout);
+    selectedIndex = 0;
 
     if (q.length >= 2) {
       searchTimeout = setTimeout(async () => {
@@ -213,6 +214,14 @@
         if (searchInput) searchInput.focus();
       }, 50);
     }
+  });
+
+  // Keep the highlighted item in view while navigating with the keyboard
+  $effect(() => {
+    if (!$commandPaletteOpen || typeof document === 'undefined') return;
+    selectedIndex;
+    const el = document.querySelector('.cmd-body .cmd-item.active');
+    if (el) el.scrollIntoView({ block: 'nearest' });
   });
 
   onMount(() => {
@@ -252,6 +261,10 @@
         {:else}
           <div class="cmd-list">
             {#each filteredItems as item, idx}
+              {@const showSectionHeader = idx === 0 || filteredItems[idx - 1].category !== item.category}
+              {#if showSectionHeader}
+                <div class="cmd-section">{item.category}</div>
+              {/if}
               <button
                 class="cmd-item"
                 class:active={idx === selectedIndex}
@@ -292,7 +305,6 @@
                   </div>
                 </div>
                 <div class="cmd-item-right">
-                  <span class="cmd-item-category">{item.category}</span>
                   {#if item.badge}
                     <span class="cmd-item-badge">{item.badge}</span>
                   {/if}
@@ -409,6 +421,20 @@
     display: flex;
     flex-direction: column;
     gap: 2px;
+  }
+
+  .cmd-section {
+    padding: 10px 14px 4px;
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.7px;
+    color: #6366F1;
+    position: sticky;
+    top: 0;
+    background: rgba(19, 19, 28, 0.92);
+    backdrop-filter: blur(6px);
+    z-index: 1;
   }
 
   .cmd-item {
