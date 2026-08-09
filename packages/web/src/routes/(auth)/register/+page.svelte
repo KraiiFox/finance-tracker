@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
   import { auth, toasts, settings } from '$lib/stores';
   import { api, setAccessToken } from '$lib/api/client';
@@ -9,6 +10,18 @@
   let email = $state('');
   let loading = $state(false);
   let error = $state('');
+  let allowRegistration = $state(true);
+  let usernameEl = $state<HTMLInputElement>();
+
+  onMount(async () => {
+    usernameEl?.focus();
+    try {
+      const config = await api.auth.config();
+      allowRegistration = config.allowRegistration;
+    } catch {
+      allowRegistration = true;
+    }
+  });
 
   async function handleRegister(e: Event) {
     e.preventDefault();
@@ -42,148 +55,138 @@
   }
 </script>
 
+<div class="auth-page animate-fade-in">
+  <div class="auth-shell-wrap animate-scale-in">
+    <!-- Brand / value pane (hidden on small screens) -->
+    <div class="auth-hero">
+      <div class="auth-hero-brand">
+        <div class="auth-brand-mark">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l5-5 4 4 9-9" /><path d="M14 7h7v7" /></svg>
+        </div>
+        <span class="auth-brand-name">Finance Tracker</span>
+      </div>
 
+      <div class="auth-hero-headline">
+        <h1>A clearer picture<br />of your money.</h1>
+        <p>Track spending, plan budgets and stay ahead of your bills — all on your own server.</p>
+        <div class="auth-hero-feats">
+          <div class="auth-feat">
+            <svg class="auth-feat-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12" /><path d="M5 10l7 7 7-7" /><path d="M5 21h14" /></svg>
+            <div class="auth-feat-text">
+              <strong>Start in minutes</strong>
+              Set up categories and import your spending right away.
+            </div>
+          </div>
+          <div class="auth-feat">
+            <svg class="auth-feat-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" /><circle cx="12" cy="7" r="4" /></svg>
+            <div class="auth-feat-text">
+              <strong>Built for one user or a family</strong>
+              Admin-managed accounts with per-user control.
+            </div>
+          </div>
+        </div>
+      </div>
 
-<div class="login-card animate-scale-in">
-  <div class="login-brand">
-    <div class="brand-mark"></div>
-    <span class="brand-name">Finance Tracker</span>
+      <div class="auth-hero-foot">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" /></svg>
+        Passwords protected with Argon2id
+      </div>
+    </div>
+
+    <!-- Registration pane -->
+    <div class="auth-pane">
+      <div class="auth-pane-inner">
+        {#if allowRegistration}
+          <div class="auth-title">
+            <h1>Create your account</h1>
+            <p>Start tracking your expenses and recurring bills.</p>
+          </div>
+
+          {#if error}
+            <div class="auth-error animate-fade-in">{error}</div>
+          {/if}
+
+          <form onsubmit={handleRegister} class="auth-form">
+            <div>
+              <label class="form-label" for="reg-username">Username</label>
+              <div class="auth-field">
+                <svg class="auth-field-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" /><circle cx="12" cy="7" r="4" /></svg>
+                <input
+                  id="reg-username"
+                  type="text"
+                  class="form-input auth-input"
+                  placeholder="Choose a username"
+                  bind:value={username}
+                  autocomplete="username"
+                  bind:this={usernameEl}
+                  required
+                />
+              </div>
+            </div>
+
+            <div>
+              <label class="form-label" for="reg-name">Display name <span class="text-muted" style="font-weight:400;">(optional)</span></label>
+              <div class="auth-field">
+                <svg class="auth-field-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4" /><path d="M4 21v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1" /></svg>
+                <input
+                  id="reg-name"
+                  type="text"
+                  class="form-input auth-input"
+                  placeholder="e.g. Alex Morgan"
+                  bind:value={displayName}
+                />
+              </div>
+            </div>
+
+            <div>
+              <label class="form-label" for="reg-email">Email <span class="text-muted" style="font-weight:400;">(optional)</span></label>
+              <div class="auth-field">
+                <svg class="auth-field-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2" /><path d="M22 6l-10 7L2 6" /></svg>
+                <input
+                  id="reg-email"
+                  type="email"
+                  class="form-input auth-input"
+                  placeholder="alex@example.com"
+                  bind:value={email}
+                />
+              </div>
+            </div>
+
+            <div>
+              <label class="form-label" for="reg-password">Password</label>
+              <div class="auth-field">
+                <svg class="auth-field-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" /></svg>
+                <input
+                  id="reg-password"
+                  type="password"
+                  class="form-input auth-input"
+                  placeholder="At least 8 characters"
+                  bind:value={password}
+                  autocomplete="new-password"
+                  required
+                />
+              </div>
+            </div>
+
+            <button type="submit" class="btn btn-primary w-full btn-lg" disabled={loading}>
+              {loading ? 'Creating account…' : 'Create account'}
+            </button>
+          </form>
+
+          <p class="auth-footer">
+            Already have an account? <a href="/login">Sign in</a>
+          </p>
+        {:else}
+          <div class="auth-closed animate-fade-in">
+            <div class="auth-closed-icon">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" /></svg>
+            </div>
+            <h2>Registration is closed</h2>
+            <p>New accounts are currently disabled on this instance. Ask an administrator to create an account for you.</p>
+            <p style="margin-top:18px;"><a href="/login" style="color:var(--color-accent);font-weight:500;">← Back to sign in</a></p>
+          </div>
+        {/if}
+      </div>
+    </div>
   </div>
-
-  <div class="login-header">
-    <h1>Create your account</h1>
-    <p>Start tracking your expenses and recurring bills.</p>
-  </div>
-
-  <form onsubmit={handleRegister} class="login-form">
-    {#if error}
-      <div class="error-banner animate-fade-in">{error}</div>
-    {/if}
-
-    <div class="form-group">
-      <label class="form-label" for="reg-username">Username</label>
-      <input
-        id="reg-username"
-        type="text"
-        class="form-input"
-        placeholder="Choose a username"
-        bind:value={username}
-        autocomplete="username"
-        required
-      />
-    </div>
-
-    <div class="form-group">
-      <label class="form-label" for="reg-name">Display Name (Optional)</label>
-      <input
-        id="reg-name"
-        type="text"
-        class="form-input"
-        placeholder="e.g. Alex Morgan"
-        bind:value={displayName}
-      />
-    </div>
-
-    <div class="form-group">
-      <label class="form-label" for="reg-email">Email Address (Optional)</label>
-      <input
-        id="reg-email"
-        type="email"
-        class="form-input"
-        placeholder="alex@example.com"
-        bind:value={email}
-      />
-    </div>
-
-    <div class="form-group">
-      <label class="form-label" for="reg-password">Password</label>
-      <input
-        id="reg-password"
-        type="password"
-        class="form-input"
-        placeholder="At least 8 characters"
-        bind:value={password}
-        autocomplete="new-password"
-        required
-      />
-    </div>
-
-    <button type="submit" class="btn btn-primary w-full btn-lg" disabled={loading}>
-      {loading ? 'Creating account...' : 'Create Account'}
-    </button>
-  </form>
-
-  <p class="login-footer">
-    Already have an account? <a href="/login" style="color:var(--color-accent);font-weight:500;">Sign in</a>
-  </p>
 </div>
-
-<style>
-  .login-card {
-    background: var(--color-bg-card);
-    border: 1px solid var(--color-border);
-    border-radius: var(--radius-xl);
-    padding: 40px;
-    width: 100%;
-    max-width: 420px;
-    box-shadow: var(--shadow-lg);
-    display: flex;
-    flex-direction: column;
-    gap: 24px;
-  }
-
-  .login-brand {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-  }
-  .brand-mark {
-    width: 28px;
-    height: 28px;
-    background: var(--color-accent);
-    border-radius: 8px;
-  }
-  .brand-name {
-    font-weight: 700;
-    font-size: 1.1rem;
-    color: var(--color-text-primary);
-  }
-
-  .login-header h1 {
-    font-size: 1.35rem;
-    font-weight: 700;
-    color: var(--color-text-primary);
-    margin-bottom: 4px;
-  }
-  .login-header p {
-    font-size: 0.886rem;
-    color: var(--color-text-secondary);
-  }
-
-  .login-form {
-    display: flex;
-    flex-direction: column;
-    gap: 16px;
-  }
-
-  .form-group {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-
-  .error-banner {
-    padding: 10px 14px;
-    background: var(--color-expense-subtle);
-    border: 1px solid rgba(239, 68, 68, 0.3);
-    color: var(--color-expense);
-    border-radius: var(--radius);
-    font-size: 0.886rem;
-  }
-
-  .login-footer {
-    text-align: center;
-    font-size: 0.836rem;
-    color: var(--color-text-muted);
-  }
-</style>

@@ -1,0 +1,393 @@
+/* ════════════════════════════════════════════════════════════════════
+   NATIVE MOBILE LAYER — loads AFTER app.css. Everything here invests in
+   making the app feel like a real phone app: springy physics, safe-area
+   awareness, momentum scrolling, touch targets, ripple, and iOS-style
+   controls (segments, switches, sheets, notifications).
+   ════════════════════════════════════════════════════════════════════ */
+
+:root {
+  /* Safe area helpers */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+
+  /* Native motion curves */
+  --ease-ios: cubic-bezier(0.32, 0.72, 0, 1);          /* sheet / page */
+  --ease-pop: cubic-bezier(0.34, 1.56, 0.64, 1);       /* spring pop   */
+  --ease-slide: cubic-bezier(0.22, 1, 0.36, 1);        /* drawer slide */
+  --ease-o: cubic-bezier(0.4, 0, 0.2, 1);              /* generic out   */
+
+  /* Viewport-sized app bars */
+  --native-topbar-h: calc(56px + var(--safe-top));
+  --native-navbar-h: calc(62px + var(--safe-bottom));
+}
+
+/* Kill the grey tap highlight + double-tap zoom delay everywhere */
+html, body {
+  overscroll-behavior-y: none;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+html {
+  -webkit-touch-callout: none;
+}
+
+/* No rubber-band chain scrolling from inner scroll areas / sheets */
+.main-content, .content-inner, .modal-body,
+.messages, .sidebar-nav, .conv-list,
+.mobile-sheet, .day-modal-body {
+  overscroll-behavior-y: contain;
+}
+
+/* Interactive elements: kill double-tap zoom delay, enable fast taps */
+a, button, .tab, .pill-btn, .bottom-nav-item, .nav-item,
+.suggestion-btn, .more-item-card, .cal-day-cell, .clickable-item {
+  touch-action: manipulation;
+}
+
+/* ===== Ripple ink (global, spawned by nativeFx.ts) ===== */
+.ripple-ink {
+  position: absolute;
+  border-radius: 50%;
+  pointer-events: none;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.34) 0%, rgba(255, 255, 255, 0) 62%);
+  transform: scale(0);
+  animation: rippleIn 560ms var(--ease-o) forwards;
+  z-index: 3;
+}
+
+@keyframes rippleIn {
+  to { transform: scale(1); opacity: 0; }
+}
+
+/* ═══════════════════ Segmented control ═══════════════════ */
+.segmented {
+  display: inline-flex;
+  position: relative;
+  padding: 3px;
+  gap: 2px;
+  background: var(--color-bg-elevated);
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  max-width: 100%;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.segmented.scrollable {
+  display: flex;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.segmented.scrollable::-webkit-scrollbar { display: none; }
+
+.seg-indicator {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 0;
+  border-radius: 999px;
+  background: var(--color-bg-active);
+  box-shadow: var(--shadow-sm), inset 0 0 0 1px var(--color-border-strong);
+  transition: transform 340ms var(--ease-ios), width 340ms var(--ease-ios);
+  will-change: transform, width;
+  pointer-events: none;
+}
+
+.seg-btn {
+  position: relative;
+  z-index: 1;
+  border: 0;
+  background: none;
+  color: var(--color-text-secondary);
+  font-weight: 600;
+  font-size: 0.8rem;
+  padding: 8px 16px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 220ms var(--ease-ios);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.seg-btn.active { color: var(--color-text-primary); }
+
+/* ═══════════════════ iOS-style switch ═══════════════════ */
+.switch {
+  position: relative;
+  display: inline-block;
+  width: 52px;
+  height: 31px;
+  border-radius: 999px;
+  background: var(--color-bg-active);
+  border: 1px solid var(--color-border-strong);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 240ms var(--ease-ios), border-color 240ms var(--ease-ios);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 25px;
+  height: 25px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.45);
+  transition: transform 260ms var(--ease-pop);
+}
+
+.switch.on {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+}
+.switch.on::after { transform: translateX(21px); }
+
+/* ═══════════════════ Chevron list row (mobile-nav style) ═══════════════════ */
+.list-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 15px 16px;
+  background: var(--color-bg-card);
+  border: 1px solid var(--color-border);
+  border-radius: 16px;
+  transition: background 160ms ease, border-color 160ms ease, transform 160ms var(--ease-ios);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.list-row:active {
+  background: var(--color-bg-hover);
+  transform: scale(0.985);
+}
+
+.list-row .lr-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.list-row .lr-title { font-size: 0.95rem; font-weight: 600; color: var(--color-text-primary); }
+.list-row .lr-sub { font-size: 0.78rem; color: var(--color-text-muted); margin-top: 1px; }
+.list-row .lr-chevron { color: var(--color-text-muted); margin-left: auto; flex-shrink: 0; }
+
+/* ═══════════════════ Bottom action bar (sticky, native CTA) ═══════════════════ */
+.bottom-cta {
+  position: sticky;
+  bottom: 0;
+  margin: 4px -2px 0 -2px;
+  padding: 12px 12px calc(10px + var(--safe-bottom)) 12px;
+  display: flex;
+  gap: 10px;
+  background: linear-gradient(to top, var(--color-bg) 78%, transparent);
+  z-index: 30;
+}
+
+.bottom-cta .btn { flex: 1; min-height: 50px; border-radius: 14px; font-size: 0.95rem; }
+
+/* =====================================================
+   Pull-to-refresh indicator styling (JS in AppShell)
+   ===================================================== */
+.ptr {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  overflow: hidden;
+  z-index: 5;
+  pointer-events: none;
+}
+
+.ptr-dial {
+  width: 30px;
+  height: 30px;
+  margin-bottom: 16px;
+  position: relative;
+}
+
+.ptr-dial svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  stroke: var(--color-accent);
+  stroke-width: 2.4;
+  fill: none;
+  stroke-linecap: round;
+  stroke-dasharray: 14 90;
+  stroke-dashoffset: 0;
+}
+
+.ptr-dial.ready { animation: ptrSpin 0.9s linear infinite; }
+
+@keyframes ptrSpin { to { stroke-dashoffset: -104; } }
+
+/* ═══════════════════ Chart / swipe hint affordance ═══════════════════ */
+.fade-edge-l, .fade-edge-r {
+  position: absolute;
+  top: 0; bottom: 0;
+  width: 22px;
+  pointer-events: none;
+  z-index: 2;
+}
+.fade-edge-l { left: 0; background: linear-gradient(to right, var(--color-bg), transparent); }
+.fade-edge-r { right: 0; background: linear-gradient(to left, var(--color-bg), transparent); }
+
+/* Press feedback helpers used from Svelte (e.g. tx cards) */
+.pressed { transform: scale(0.97) !important; }
+
+/* ========================================================
+   Skip the fiddly 2x2 stat grid on phones for the hero
+   ======================================================== */
+@keyframes heroIn {
+  from { opacity: 0; transform: translateY(10px) scale(0.985); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+/* ═══════════════════ Solid scrollbar hide utility ═══════════════════ */
+.no-scrollbar { scrollbar-width: none; -ms-overflow-style: none; }
+.no-scrollbar::-webkit-scrollbar { display: none; }
+
+/* Safe-area padding helpers */
+.pad-t-safe { padding-top: var(--safe-top); }
+.pad-b-safe { padding-bottom: var(--safe-bottom); }
+
+/* ════════════════════════════════════════════════════════════════
+   MOBILE-ONLY OVERRIDES (<= 768px)
+   ════════════════════════════════════════════════════════════════ */
+@media (max-width: 768px) {
+  /* Inputs must be large + always avoid iOS zoom */
+  input, select, textarea, .chat-input {
+    font-size: 16px !important;
+  }
+
+  /* iOS Safari's native date/time inputs carry a large intrinsic minimum
+     width that overflows their container and creates a horizontal scrollbar
+     (Chrome/Firefox don't force this). Neutralise the intrinsic size and let
+     both the field and its flex/grid parents shrink to fill the space. */
+  @supports (-webkit-touch-callout: none) {
+    input[type='date'],
+    input[type='time'],
+    input[type='datetime-local'],
+    input[type='month'] {
+      -webkit-appearance: none;
+      appearance: none;
+      min-width: 0;
+      width: 100%;
+      max-width: 100%;
+      box-sizing: border-box;
+    }
+
+    input[type='date']::-webkit-date-and-time-value,
+    input[type='time']::-webkit-date-and-time-value,
+    input[type='datetime-local']::-webkit-date-and-time-value,
+    input[type='month']::-webkit-date-and-time-value {
+      display: block;
+      width: 100%;
+      min-width: 0;
+      max-width: 100%;
+      text-align: left;
+    }
+
+    .field-row,
+    .form-group,
+    .form-row,
+    .form-grid-2,
+    .form-grid-3,
+    .filters-bar,
+    .modal-body .grid,
+    .modal-body [class*='grid'] {
+      min-width: 0;
+      min-inline-size: 0;
+    }
+  }
+
+  /* Cards feel inset-native: tighter edges, gentler radius */
+  .page { padding: 14px 14px calc(18px + var(--safe-bottom)) 14px; }
+
+  .page-header h1 { font-size: 1.5rem; }
+
+  /* Page transitions — native "push" feel */
+  .page { animation: pagePush 320ms var(--ease-ios) both; }
+
+  @keyframes pagePush {
+    from { opacity: 0; transform: translateY(12px); }
+    to   { opacity: 1; transform: translateY(0); }
+  }
+
+  /* Full-width tappable rows on settings/tax/etc */
+  .page-actions { align-self: flex-start; }
+
+  /* Buttons — taller, more thumb-friendly */
+  .btn {
+    min-height: 46px;
+    padding-left: 18px;
+    padding-right: 18px;
+    touch-action: manipulation;
+  }
+  .btn-sm { min-height: 38px; padding: 0 12px; }
+  .btn-icon { min-height: 44px; }
+  .btn-icon-sm { min-height: 36px; }
+
+  /* Sticky CTA bars should float above the nav bar */
+  .bottom-cta { bottom: calc(var(--native-navbar-h) - var(--safe-bottom)); }
+
+  /* Tables squeezed for touch, hide horizontal overflow with contain */
+  .table-wrapper { -webkit-overflow-scrolling: touch; }
+
+  /* Sheets inside modals never bounce past the top */
+  .modal { overscroll-behavior-y: contain; }
+
+  /* FAB should sit above the nav bar */
+  .app-shell .ptr { padding-bottom: env(safe-area-inset-bottom, 0px); }
+
+  /* Make content breathe under the fixed top bar */
+  .mobile-top-bar {
+    height: var(--native-top-h);
+  }
+
+  /* Native notification style toasts */
+  .toaster-mobile {
+    top: calc(var(--safe-top) + 10px) !important;
+    bottom: auto !important;
+    left: 12px;
+    right: 12px;
+    align-items: stretch;
+  }
+
+  .toast-mobile {
+    animation: toastDrop 300ms var(--ease-ios);
+  }
+
+  @keyframes toastDrop {
+    from { opacity: 0; transform: translateY(-18px) scale(0.96); }
+    to   { opacity: 1; transform: translateY(0) scale(1); }
+  }
+
+  /* Segments scroll horizontally when they don't fit */
+  .segmented:not(.seg-fixed) {
+    width: 100%;
+  }
+}
+
+/* ============ Tidy segmented app-header usage on smallest phones ============ */
+@media (max-width: 420px) {
+  .seg-btn { padding: 8px 12px; font-size: 0.76rem; }
+  .segmented { width: 100%; }
+}

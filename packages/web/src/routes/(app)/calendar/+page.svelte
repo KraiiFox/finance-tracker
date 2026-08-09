@@ -6,6 +6,7 @@
   import LoadingSpinner from '$lib/components/ui/LoadingSpinner.svelte';
   import Modal from '$lib/components/ui/Modal.svelte';
   import TransactionModal from '$lib/components/ui/TransactionModal.svelte';
+  import { vibrate } from '$lib/components/ui/nativeFx';
 
   let loading = $state(true);
   let transactions = $state<Transaction[]>([]);
@@ -98,6 +99,43 @@
     currentDate = new Date();
     loadData();
   }
+
+  // ── Slide-between-months gesture (touch only) ──
+  let slideDir = $state<'none' | 'left' | 'right'>('none');
+  let swipeStartX = 0;
+  let swipeStartY = 0;
+  let swipeArmed = false;
+
+  function onCalPointerDown(e: PointerEvent) {
+    if (window.innerWidth > 768) return;
+    if ((e.target as HTMLElement).closest('button, .cal-day-cell, a')) return;
+    swipeArmed = true;
+    swipeStartX = e.clientX;
+    swipeStartY = e.clientY;
+  }
+
+  function onCalPointerMove(e: PointerEvent) {
+    if (!swipeArmed) return;
+    const dx = e.clientX - swipeStartX;
+    const dy = e.clientY - swipeStartY;
+    if (Math.abs(dx) < 46 || Math.abs(dx) < Math.abs(dy) * 1.2) return;
+    const dir = dx < 0 ? 'left' : 'right';
+    swipeArmed = false;
+    slideDir = dir;
+    vibrate(14);
+    if (dir === 'left') nextMonth();
+    else prevMonth();
+  }
+
+  function onCalPointerEnd() {
+    swipeArmed = false;
+  }
+
+  $effect(() => {
+    if (slideDir === 'none') return;
+    const t = setTimeout(() => (slideDir = 'none'), 320);
+    return () => clearTimeout(t);
+  });
 
   // Generate calendar grid days
   let calendarDays = $derived.by(() => {
@@ -322,7 +360,16 @@
     </div>
   {:else}
     <!-- Calendar Grid -->
-    <div class="cal-grid-container">
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div
+      class="cal-grid-container"
+      class:slide-left={slideDir === 'left'}
+      class:slide-right={slideDir === 'right'}
+      onpointerdown={onCalPointerDown}
+      onpointermove={onCalPointerMove}
+      onpointerup={onCalPointerEnd}
+      onpointercancel={onCalPointerEnd}
+    >
       <!-- Weekday headers -->
       <div class="cal-weekdays">
         {#each weekDays as day}
@@ -641,6 +688,20 @@
     border-radius: var(--radius-xl);
     overflow: hidden;
     box-shadow: 0 10px 30px rgba(0,0,0,0.2);
+    touch-action: pan-y;
+  }
+
+  .cal-grid-container.slide-left { animation: calInLeft 300ms var(--ease-ios) both; }
+  .cal-grid-container.slide-right { animation: calInRight 300ms var(--ease-ios) both; }
+
+  @keyframes calInLeft {
+    from { opacity: 0.35; transform: translateX(-26px); }
+    to { opacity: 1; transform: none; }
+  }
+
+  @keyframes calInRight {
+    from { opacity: 0.35; transform: translateX(26px); }
+    to { opacity: 1; transform: none; }
   }
 
   .cal-weekdays {

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { fade, fly } from 'svelte/transition';
+  import { vibrate } from './nativeFx';
 
   interface Props {
     open: boolean;
@@ -18,38 +18,107 @@
 
   const maxWidths = { sm: '400px', md: '520px', lg: '720px' };
 
-  // Swipe down on the mobile sheet handle to dismiss
+  // DOM lifecycle: mounted keeps it in the tree while CSS animations play
+  // intro/outro; closing drives the CSS-only exit for X / backdrop / Escape.
+  let mounted = $state(false);
+  let closing = $state(false);
+  let dragClosing = false; // drag-dismiss animates off-screen manually
+
+  $effect(() => {
+    if (open) {
+      mounted = true;
+      closing = false;
+    } else if (mounted && !dragClosing) {
+      closing = true;
+      const t = setTimeout(() => {
+        closing = false;
+        mounted = false;
+      }, 240);
+      return () => clearTimeout(t);
+    }
+  });
+
+  // Swipe down on the mobile sheet handle to dismiss.
   let sheetEl: HTMLDivElement | undefined = $state();
+  let overlayEl: HTMLDivElement | undefined = $state();
   let dragging = false;
   let startY = 0;
   let dragY = 0;
+  let lastDY = 0;
+  let lastT = 0;
+  let velocity = 0;
+
+  function isMobile() {
+    return typeof window !== 'undefined' && window.innerWidth <= 768;
+  }
 
   function onDragStart(e: PointerEvent) {
-    if (typeof window !== 'undefined' && window.innerWidth > 768) return;
+    if (!isMobile()) return;
     dragging = true;
     startY = e.clientY;
     dragY = 0;
+    lastDY = 0;
+    velocity = 0;
+    lastT = performance.now();
+    // Kill the intro keyframe so the inline transform takes over mid-pull.
+    if (sheetEl) sheetEl.style.animation = 'none';
+    if (overlayEl) overlayEl.style.animation = 'none';
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
   }
 
   function onDragMove(e: PointerEvent) {
     if (!dragging || !sheetEl) return;
-    dragY = Math.max(0, e.clientY - startY);
+    const now = performance.now();
+    velocity = (e.clientY - startY - lastDY) / Math.max(now - lastT, 1);
+    lastT = now;
+    lastDY = e.clientY - startY;
+
+    const raw = Math.max(0, e.clientY - startY);
+    // Rubber-band resistance beyond ~140px
+    dragY = raw < 140 ? raw : 140 + (raw - 140) * 0.3;
+    (e.currentTarget as Element | null)?.setPointerCapture?.(e.pointerId);
     sheetEl.style.transition = 'none';
     sheetEl.style.transform = `translateY(${dragY}px)`;
-    sheetEl.style.opacity = String(Math.max(1 - dragY / 400, 0.5));
+    sheetEl.style.opacity = String(Math.max(1 - dragY / 520, 0.55));
   }
 
   function onDragEnd() {
     if (!dragging) return;
     dragging = false;
-    if (sheetEl) {
-      sheetEl.style.transform = '';
-      sheetEl.style.opacity = '';
-      sheetEl.style.transition = '';
+
+    const shouldClose = dragY > 96 || (velocity > 0.5 && dragY > 24);
+
+    if (shouldClose) {
+      // Slide the sheet the rest of the way off-screen, fade the overlay,
+      // then unmount — no reset-to-open frame, so no flash.
+      dragClosing = true;
+      vibrate(10);
+      if (sheetEl) {
+        sheetEl.style.transition = 'transform 220ms var(--ease-ios)';
+        sheetEl.style.transform = 'translateY(calc(100% + 40px))';
+        sheetEl.style.opacity = '0';
+      }
+      if (overlayEl) {
+        overlayEl.style.transition = 'opacity 200ms linear';
+        overlayEl.style.opacity = '0';
+      }
+      setTimeout(() => {
+        onclose?.();
+        mounted = false;
+        closing = false;
+        dragClosing = false;
+      }, 200);
+    } else {
+      // Spring back into place.
+      if (sheetEl) {
+        sheetEl.style.transition = 'transform 280ms var(--ease-ios), opacity 280ms var(--ease-ios)';
+        sheetEl.style.transform = '';
+        sheetEl.style.opacity = '';
+      }
     }
-    if (dragY > 90 && onclose) onclose();
+
     dragY = 0;
+    velocity = 0;
   }
 
   // Teleport the overlay to <body> so it is never clipped or boxed in by a
@@ -67,12 +136,19 @@
 
 <svelte:window onkeydown={handleKeydown} />
 
-{#if open}
-  <div class="modal-overlay" use:mountToBody transition:fade={{ duration: 160 }} role="presentation" onclick={(e) => e.target === e.currentTarget && onclose?.()}>
+{#if mounted}
+  <div
+    class="modal-overlay"
+    class:closing={closing}
+    use:mountToBody
+    bind:this={overlayEl}
+    role="presentation"
+    onclick={(e) => e.target === e.currentTarget && onclose?.()}
+  >
     <div
       bind:this={sheetEl}
       class="modal"
-      transition:fly={{ y: 32, duration: 160 }}
+      class:closing={closing}
       role="dialog"
       aria-modal="true"
       aria-labelledby="modal-title-heading"
@@ -115,6 +191,24 @@
     display: none;
   }
 
+  /* CSS-driven exit for X / backdrop / Escape dismissals */
+  .modal-overlay.closing {
+    animation: modalFadeOut 0.22s var(--ease-ios) forwards;
+  }
+
+  .modal.closing {
+    animation: modalSlideDown 0.24s var(--ease-ios) forwards;
+  }
+
+  @keyframes modalFadeOut {
+    to { opacity: 0; }
+  }
+
+  @keyframes modalSlideDown {
+    from { opacity: 1; transform: translateY(0); }
+    to { opacity: 0; transform: translateY(100%); }
+  }
+
   @media (max-width: 768px) {
     .mobile-sheet-handle {
       display: block;
@@ -126,10 +220,12 @@
       touch-action: none;
       cursor: ns-resize;
     }
+    .mobile-sheet-handle:active { background: var(--color-text-muted); }
 
     .modal-body {
       overflow-y: auto;
-      max-height: calc(72vh - 64px - env(safe-area-inset-bottom, 0px));
+      overscroll-behavior-y: contain;
+      max-height: calc(74vh - 64px - env(safe-area-inset-bottom, 0px));
       padding-bottom: 12px;
       -webkit-overflow-scrolling: touch;
     }

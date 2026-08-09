@@ -7,6 +7,7 @@
   import LoadingSpinner from '$lib/components/ui/LoadingSpinner.svelte';
   import Chart from '$lib/components/charts/Chart.svelte';
   import SankeyDiagram from '$lib/components/charts/SankeyDiagram.svelte';
+  import SegmentedControl from '$lib/components/ui/SegmentedControl.svelte';
 
   let loading = $state(true);
   let mounted = $state(false);
@@ -14,7 +15,6 @@
   let trends = $state<TrendData[]>([]);
   let categoryData = $state<SpendingByCategoryResponse | null>(null);
   let sankeyData = $state<SankeyData | null>(null);
-  let activeChartTab = $state<'trend' | 'sankey'>('trend');
   let recentTx = $state<Transaction[]>([]);
   let insights = $state<Insight[]>([]);
   let upcomingBills = $state<RecurringBill[]>([]);
@@ -159,6 +159,12 @@
   };
 
   const periodLabels: Record<string, string> = { weekly: 'This Week', monthly: 'This Month', quarterly: 'This Quarter', yearly: 'This Year' };
+  const periodOptions = [
+    { value: 'weekly', label: 'Week' },
+    { value: 'monthly', label: 'Month' },
+    { value: 'quarterly', label: 'Quarter' },
+    { value: 'yearly', label: 'Year' },
+  ];
 
   // Derived formatted values
   let fmtIncome = $derived(
@@ -187,15 +193,35 @@
       <p>Your financial overview at a glance</p>
     </div>
     <div class="page-actions">
-      <div class="tabs">
-        {#each ['weekly','monthly','quarterly','yearly'] as period}
-          <button
-            class="tab"
-            class:active={$selectedPeriod === period}
-            onclick={() => selectedPeriod.set(period as any)}
-          >{periodLabels[period]}</button>
-        {/each}
-      </div>
+      <SegmentedControl
+        options={periodOptions}
+        value={$selectedPeriod}
+        onchange={(v) => selectedPeriod.set(v as any)}
+        ariaLabel="Select period"
+      />
+    </div>
+  </div>
+
+  <!-- Mobile hero card (hidden on desktop) -->
+  <div class="hero-card mobile-only animate-hero">
+    <div class="hero-top">
+      <span class="hero-label">{periodLabels[$selectedPeriod]}</span>
+      <span class="hero-badge">Savings</span>
+    </div>
+    {#if loading}
+      <div class="skeleton" style="height:35px;width:55%;border-radius:8px;"></div>
+    {:else}
+      <div class="hero-value font-mono">{fmtSavings}</div>
+    {/if}
+    <div class="hero-breakdown">
+      <span class="hero-inc">
+      <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><path d="M12 5l7 9H5z"/></svg>
+      {fmtIncome}
+    </span>
+    <span class="hero-exp">
+      <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><path d="M12 19l-7-9h14z"/></svg>
+      {fmtExpenses}
+    </span>
     </div>
   </div>
 
@@ -435,6 +461,64 @@
     justify-content: space-between;
   }
 
+  .mobile-only { display: none; }
+
+  @media (max-width: 768px) {
+    .mobile-only { display: block; }
+  }
+
+  .hero-card {
+    background: linear-gradient(135deg, rgba(99, 102, 241, 0.16), rgba(99, 102, 241, 0.04) 55%, transparent);
+    border: 1px solid rgba(99, 102, 241, 0.28);
+    border-radius: 20px;
+    padding: 18px 18px 14px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  @keyframes heroIn {
+    from { opacity: 0; transform: translateY(10px) scale(0.985); }
+    to   { opacity: 1; transform: translateY(0) scale(1); }
+  }
+  .animate-hero { animation: heroIn 320ms var(--ease-ios) both; }
+
+  .hero-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .hero-label {
+    font-size: 0.76rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--color-text-secondary);
+  }
+  .hero-badge {
+    font-size: 0.68rem;
+    font-weight: 600;
+    padding: 3px 10px;
+    border-radius: 100px;
+    background: var(--color-accent-subtle);
+    color: var(--color-accent);
+  }
+  .hero-value {
+    font-size: 2rem;
+    font-weight: 700;
+    letter-spacing: -0.03em;
+    color: var(--color-text-primary);
+    line-height: 1.1;
+  }
+  .hero-breakdown {
+    display: flex;
+    gap: 14px;
+    font-size: 0.8rem;
+    font-weight: 600;
+  }
+  .hero-inc { color: var(--color-income); }
+  .hero-exp { color: var(--color-expense); }
+
   .charts-row {
     display: flex;
     gap: 16px;
@@ -554,27 +638,14 @@
     }
 
     .page-header .page-actions {
-      max-width: 100%;
-    }
-
-    .page-header .tabs {
       width: 100%;
-      overflow-x: auto;
-      flex-wrap: nowrap;
-      -webkit-overflow-scrolling: touch;
-      scrollbar-width: none;
+      justify-content: center;
     }
 
-    .page-header .tabs::-webkit-scrollbar {
-      display: none;
-    }
-
-    .tab {
-      flex: 1 0 auto;
-      white-space: nowrap;
-      padding: 8px 16px;
-      min-height: 40px;
-      font-size: 0.812rem;
+    .page-header .page-actions :global(.segmented) {
+      flex: 0 1 auto;
+      min-width: 0;
+      width: fit-content;
     }
 
     .doughnut-layout {

@@ -2,9 +2,10 @@ import { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import argon2 from 'argon2';
 import { db } from '../db/index.js';
-import { users, refreshTokens, settings } from '../db/schema.js';
+import { users, refreshTokens, settings, transactions, recurringBills, budgets, categories, webhooks, automationRules, aiConversations } from '../db/schema.js';
 import { eq, and, gt } from 'drizzle-orm';
 import { generateId, hashToken, now } from '../utils/helpers.js';
+import { getSystemSetting } from '../services/systemSettings.js';
 import { nanoid } from 'nanoid';
 
 const LoginSchema = z.object({
@@ -25,8 +26,13 @@ const ChangePasswordSchema = z.object({
 });
 
 const authRoutes: FastifyPluginAsync = async (fastify) => {
-  // POST /api/auth/register — tighter rate limit to prevent spam registration
-  fastify.post('/register', { config: { public: true, rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (request, reply) => {
+  // POST /api/auth/register — rate limit to prevent spam registration
+  // (permissive enough for single-user/dev use)
+  fastify.post('/register', { config: { public: true, rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (request, reply) => {
+    if (getSystemSetting('allow_registration', 'true') !== 'true') {
+      return reply.code(403).send({ error: 'Registration is disabled by the administrator' });
+    }
+
     const body = RegisterSchema.safeParse(request.body);
     if (!body.success) return reply.code(400).send({ error: 'Invalid input', details: body.error.flatten() });
 
@@ -49,6 +55,8 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
       passwordHash,
       displayName: body.data.displayName || body.data.username,
       email: body.data.email || null,
+      role: 'user',
+      isActive: true,
       createdAt: ts,
       updatedAt: ts,
     }).run();
@@ -68,7 +76,7 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
 
     // Issue JWT and Refresh Token
     const accessToken = fastify.jwt.sign(
-      { sub: userId, username: body.data.username },
+      { sub: userId, username: body.data.username, role: 'user' },
       { expiresIn: '15m' }
     );
 
@@ -99,11 +107,14 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
         username: body.data.username,
         displayName: body.data.displayName || body.data.username,
         email: body.data.email || null,
+        role: 'user',
+        isActive: true,
       },
     });
   });
-  // POST /api/auth/login — tighter rate limit to prevent brute-force
-  fastify.post('/login', { config: { public: true, rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (request, reply) => {
+  // POST /api/auth/login — rate limit to prevent brute-force
+  // (permissive enough for single-user/dev use)
+  fastify.post('/login', { config: { public: true, rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (request, reply) => {
     const body = LoginSchema.safeParse(request.body);
     if (!body.success) return reply.code(400).send({ error: 'Invalid input', details: body.error.flatten() });
 
@@ -117,8 +128,12 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
     const valid = await argon2.verify(user.passwordHash, body.data.password);
     if (!valid) return reply.code(401).send({ error: 'Invalid credentials' });
 
+    if (user.isActive === false) {
+      return reply.code(401).send({ error: 'Your account has been disabled by the administrator' });
+    }
+
     const accessToken = fastify.jwt.sign(
-      { sub: user.id, username: user.username },
+      { sub: user.id, username: user.username, role: user.role },
       { expiresIn: '15m' }
     );
 
@@ -149,9 +164,16 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
         username: user.username,
         displayName: user.displayName,
         email: user.email,
+        role: user.role,
+        isActive: true,
       },
     });
   });
+
+  // GET /api/auth/config — public; tells the client whether sign-ups are open
+  fastify.get('/config', { config: { public: true } }, async () => ({
+    allowRegistration: getSystemSetting('allow_registration', 'true') === 'true',
+  }));
 
   // POST /api/auth/refresh
   fastify.post('/refresh', { config: { public: true } }, async (request, reply) => {
@@ -167,9 +189,10 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
 
     const user = db.select().from(users).where(eq(users.id, record.userId)).get();
     if (!user) return reply.code(401).send({ error: 'User not found' });
+    if (user.isActive === false) return reply.code(401).send({ error: 'Account disabled' });
 
     const accessToken = fastify.jwt.sign(
-      { sub: user.id, username: user.username },
+      { sub: user.id, username: user.username, role: user.role },
       { expiresIn: '15m' }
     );
 
@@ -221,6 +244,8 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
       username: users.username,
       displayName: users.displayName,
       email: users.email,
+      role: users.role,
+      isActive: users.isActive,
       createdAt: users.createdAt,
     }).from(users).where(eq(users.id, request.userId)).get();
 
@@ -237,6 +262,42 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
     if (!body.success) return reply.code(400).send({ error: 'Invalid input' });
 
     db.update(users).set({ ...body.data, updatedAt: now() }).where(eq(users.id, request.userId)).run();
+    return reply.send({ success: true });
+  });
+
+  // POST /api/auth/reset-data — wipe ALL of the current user's data (empty state, no seed)
+  fastify.post('/reset-data', async (request, reply) => {
+    const uid = request.userId;
+
+    db.delete(transactions).where(eq(transactions.userId, uid)).run();
+    db.delete(recurringBills).where(eq(recurringBills.userId, uid)).run();
+    db.delete(budgets).where(eq(budgets.userId, uid)).run();
+    db.delete(automationRules).where(eq(automationRules.userId, uid)).run();
+    db.delete(aiConversations).where(eq(aiConversations.userId, uid)).run();
+    db.delete(webhooks).where(eq(webhooks.userId, uid)).run();
+    db.delete(categories).where(eq(categories.userId, uid)).run();
+
+    return reply.send({ success: true, message: 'All data has been cleared' });
+  });
+
+  // POST /api/auth/delete-account — permanently remove the current account and all its data
+  fastify.post('/delete-account', async (request, reply) => {
+    const uid = request.userId;
+
+    // Never allow removing the last active admin
+    const self = db.select().from(users).where(eq(users.id, uid)).get();
+    if (!self) return reply.code(404).send({ error: 'User not found' });
+    if (self.role === 'admin') {
+      const adminCount = db.select().from(users).where(eq(users.role, 'admin')).all().filter((u) => u.isActive === true && u.id !== uid).length;
+      if (adminCount === 0) {
+        return reply.code(400).send({ error: 'You are the only admin — promote another user to admin before deleting your account' });
+      }
+    }
+
+    db.delete(refreshTokens).where(eq(refreshTokens.userId, uid)).run();
+    db.delete(users).where(eq(users.id, uid)).run(); // FK ON DELETE CASCADE handles the rest
+
+    reply.clearCookie('refresh_token', { path: '/' });
     return reply.send({ success: true });
   });
 };

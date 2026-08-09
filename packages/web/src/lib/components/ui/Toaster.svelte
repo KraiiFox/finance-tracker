@@ -1,10 +1,21 @@
 <script lang="ts">
   import { toasts } from '$lib/stores';
+
+  let isMobile = $state(false);
+  $effect(() => {
+    const mq = typeof window !== 'undefined' && window.matchMedia?.('(max-width: 768px)');
+    if (mq) {
+      isMobile = mq.matches;
+      const fn = () => (isMobile = mq.matches);
+      mq.addEventListener?.('change', fn);
+      return () => mq.removeEventListener?.('change', fn);
+    }
+  });
 </script>
 
-<div class="toaster">
+<div class="toaster" class:toaster-mobile={isMobile}>
   {#each $toasts as toast (toast.id)}
-    <div class="toast toast-{toast.type}">
+    <div class:toast class={['toast', `toast-${toast.type}`, isMobile ? 'toast-mobile' : ''].join(' ')}>
       <div class="toast-icon">
         {#if toast.type === 'success'}
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
@@ -97,4 +108,24 @@
     border: none;
   }
   .toast-close:hover { color: var(--color-text-primary); }
+
+  /* ── Mobile: native notification behavior (top of screen, inset) ── */
+  @media (max-width: 768px) {
+    .toaster-mobile {
+      top: calc(env(safe-area-inset-top, 0px) + 8px);
+      bottom: auto !important;
+      left: 12px;
+      right: 12px;
+      align-items: stretch;
+    }
+
+    .toast-mobile {
+      min-width: 0;
+      max-width: none;
+      width: 100%;
+      border-left-width: 3px;
+      border-radius: 16px;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5);
+    }
+  }
 </style>

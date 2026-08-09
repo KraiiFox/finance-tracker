@@ -12,9 +12,11 @@ import fp from 'fastify-plugin';
 import { runMigrations } from './db/migrate.js';
 import { seedDefaultUser } from './db/seed.js';
 import authPlugin from './plugins/auth.js';
+import monitorPlugin from './plugins/monitor.js';
 import { startScheduler } from './services/scheduler.js';
 
 import authRoutes from './routes/auth.js';
+import userRoutes from './routes/users.js';
 import transactionRoutes from './routes/transactions.js';
 import billRoutes from './routes/bills.js';
 import categoryRoutes from './routes/categories.js';
@@ -53,10 +55,14 @@ async function buildApp() {
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
   });
 
-  // Rate limiting — global limit
+  // Rate limiting — global limit (generous for single-user/local use)
   await fastify.register(fastifyRateLimit, {
-    max: 200,
+    max: 1000,
     timeWindow: '1 minute',
+    onExceeding: (request) =>
+      request.log.warn({ url: request.url, ip: request.ip }, 'rate limit 80% reached'),
+    onExceeded: (request) =>
+      request.log.error({ url: request.url, ip: request.ip }, 'rate limit exceeded'),
   });
 
   // Cookies
@@ -96,8 +102,12 @@ async function buildApp() {
   // Auth plugin (guards all routes unless marked public)
   await fastify.register(fp(authPlugin));
 
+  // Request monitor/tracer (GET /api/requests + per-minute stats log)
+  await fastify.register(monitorPlugin);
+
   // Routes — auth has a tighter rate limit applied inside the plugin (10 req/min per IP)
   await fastify.register(authRoutes, { prefix: '/api/auth' });
+  await fastify.register(userRoutes, { prefix: '/api/users' });
   await fastify.register(transactionRoutes, { prefix: '/api/transactions' });
   await fastify.register(billRoutes, { prefix: '/api/bills' });
   await fastify.register(categoryRoutes, { prefix: '/api/categories' });
@@ -133,7 +143,7 @@ async function main() {
     const app = await buildApp();
     await app.listen({ port: PORT, host: HOST });
     console.log(`Finance Tracker API running on http://${HOST}:${PORT}`);
-    console.log(`API Docs: http://localhost:${PORT}/api/docs`);
+    console.log(`API Docs: http://${HOST}:${PORT}/api/docs`);
 
     startScheduler();
   } catch (err) {

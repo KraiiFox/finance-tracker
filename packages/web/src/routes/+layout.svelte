@@ -1,14 +1,17 @@
 <script lang="ts">
   import '../app.css';
+  import '../lib/styles/mobile.css';
   import { onMount } from 'svelte';
   import { registerSW } from 'virtual:pwa-register';
   import { auth, toasts, settings } from '$lib/stores';
   import { api, setAccessToken } from '$lib/api/client';
   import Toaster from '$lib/components/ui/Toaster.svelte';
+  import { initFx } from '$lib/components/ui/nativeFx';
 
   let { children } = $props();
 
   onMount(async () => {
+    initFx();
     registerSW({ immediate: true });
     // If token exists in localStorage, initialize in-memory access token immediately
     const savedToken = typeof window !== 'undefined' ? localStorage.getItem('ft_token') : null;

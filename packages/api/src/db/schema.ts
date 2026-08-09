@@ -6,8 +6,15 @@ export const users = sqliteTable('users', {
   passwordHash: text('password_hash').notNull(),
   email: text('email'),
   displayName: text('display_name').notNull().default('User'),
+  role: text('role', { enum: ['admin', 'user'] }).notNull().default('user'),
+  isActive: integer('is_active', { mode: 'boolean' }).notNull().default(true),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
+});
+
+export const appSettings = sqliteTable('app_settings', {
+  key: text('key').primaryKey(),
+  value: text('value').notNull(),
 });
 
 export const refreshTokens = sqliteTable('refresh_tokens', {

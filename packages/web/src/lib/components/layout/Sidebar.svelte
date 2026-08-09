@@ -4,7 +4,9 @@
   import { auth, sidebarOpen, commandPaletteOpen } from '$lib/stores';
   import { api, setAccessToken } from '$lib/api/client';
   import { goto } from '$app/navigation';
+  import { onMount } from 'svelte';
   import QuickAddModal from '$lib/components/ui/QuickAddModal.svelte';
+  import { vibrate } from '$lib/components/ui/nativeFx';
 
   const navItems = [
     { href: '/dashboard', label: 'Dashboard', icon: 'layout-dashboard' },
@@ -16,8 +18,13 @@
     { href: '/automations', label: 'Automations', icon: 'zap' },
     { href: '/tax', label: 'Tax Center', icon: 'receipt' },
     { href: '/ai', label: 'AI Assistant', icon: 'sparkles' },
-    { href: '/export', label: 'Export', icon: 'download' },
   ];
+
+  let navItemsVisible = $derived(
+    $auth.user?.role === 'admin'
+      ? [...navItems, { href: '/requests', label: 'Requests', icon: 'activity' as string }]
+      : navItems
+  );
 
   const bottomItems = [
     { href: '/settings', label: 'Settings', icon: 'settings' },
@@ -50,9 +57,113 @@
 
   // Get current page title for mobile top bar
   let currentPageTitle = $derived.by(() => {
-    const matched = [...navItems, ...bottomItems].find(item => isActive(item.href));
+    const matched = [...navItemsVisible, ...bottomItems].find(item => isActive(item.href));
     return matched ? matched.label : 'Finance Tracker';
   });
+
+  // ── Sliding bottom-nav indicator (native tab pose) ──
+  let bottomNavEl: HTMLElement | undefined = $state();
+  let indicator = $state<{ left: number; width: number } | null>(null);
+
+  let activeIndicatorKey = $derived.by(() => {
+    if (showMoreSheet) return 'more';
+    if (isActive('/dashboard')) return 'dashboard';
+    if (isActive('/transactions')) return 'transactions';
+    if (isActive('/budgets')) return 'budgets';
+    return null;
+  });
+
+  function measureIndicator() {
+    if (!bottomNavEl || typeof window === 'undefined' || window.innerWidth > 768) return;
+    const key = activeIndicatorKey ?? '';
+    const btn = [...bottomNavEl.querySelectorAll<HTMLElement>('.bottom-nav-item')].find(
+      (b) => b.dataset.tab === key
+    );
+    if (btn) {
+      const nav = bottomNavEl.getBoundingClientRect();
+      const b = btn.getBoundingClientRect();
+      indicator = { left: b.left - nav.left, width: b.width };
+    } else {
+      indicator = null;
+    }
+  }
+
+  $effect(() => {
+    activeIndicatorKey;
+    if (typeof requestAnimationFrame !== 'undefined') {
+      requestAnimationFrame(measureIndicator);
+    }
+  });
+
+  onMount(() => {
+    const ro = typeof ResizeObserver !== 'undefined'
+      ? new ResizeObserver(() => requestAnimationFrame(measureIndicator))
+      : null;
+    if (bottomNavEl && ro) ro.observe(bottomNavEl);
+    window.addEventListener('resize', measureIndicator);
+
+    // Swipe in from the LEFT screen edge to open the drawer.
+    let eStartX = 0;
+    let eActive = false;
+    function onWinTouchStart(e: TouchEvent) {
+      if (window.innerWidth > 768 || $sidebarOpen) return;
+      const t = e.touches[0];
+      if (t.clientX <= 22) {
+        eStartX = t.clientX;
+        eActive = true;
+      }
+    }
+    function onWinTouchMove(e: TouchEvent) {
+      if (!eActive) return;
+      const t = e.touches[0];
+      const dx = t.clientX - eStartX;
+      if (dx > 40) {
+        eActive = false;
+        vibrate(12);
+        sidebarOpen.set(true);
+      }
+    }
+    function onWinTouchEnd() { eActive = false; }
+
+    window.addEventListener('touchstart', onWinTouchStart, { passive: true });
+    window.addEventListener('touchmove', onWinTouchMove, { passive: true });
+    window.addEventListener('touchend', onWinTouchEnd);
+
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', measureIndicator);
+      window.removeEventListener('touchstart', onWinTouchStart);
+      window.removeEventListener('touchmove', onWinTouchMove);
+      window.removeEventListener('touchend', onWinTouchEnd);
+    };
+  });
+
+  // ── More-sheet drag-to-dismiss ──
+  let sheetEl: HTMLElement | undefined = $state();
+  let sheetDrag = $state(0);
+  let sheetDragging = $state(false);
+  let sheetStartY = 0;
+
+  function onSheetDown(e: PointerEvent) {
+    sheetDragging = true;
+    sheetStartY = e.clientY;
+    sheetDrag = 0;
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  }
+  function onSheetMove(e: PointerEvent) {
+    if (!sheetDragging || !sheetEl) return;
+    sheetDrag = Math.max(0, e.clientY - sheetStartY);
+  }
+  function onSheetUp() {
+    if (!sheetDragging) return;
+    sheetDragging = false;
+    if (sheetDrag > 90) {
+      showMoreSheet = false;
+      sheetDrag = 0;
+      return;
+    }
+    sheetDrag = 0;
+  }
 </script>
 
 {#snippet NavIcon(name: string)}
@@ -160,9 +271,11 @@
 
   <nav class="sidebar-nav">
     <ul>
-      {#each navItems as item}
+            {#each navItemsVisible as item}
         <li>
           <a
+
+
             href={item.href}
             class="nav-item"
             class:active={isActive(item.href)}
@@ -217,13 +330,17 @@
 </aside>
 
 <!-- Mobile Bottom Navigation Bar -->
-<nav class="mobile-bottom-nav" class:more-open={showMoreSheet}>
-  <a href="/dashboard" class="bottom-nav-item" class:active={isActive('/dashboard')}>
+<nav class="mobile-bottom-nav" class:more-open={showMoreSheet} bind:this={bottomNavEl}>
+  {#if indicator}
+    <span class="bn-indicator" style={`transform: translateX(${indicator.left}px); width: ${indicator.width}px;`}></span>
+  {/if}
+
+  <a href="/dashboard" class="bottom-nav-item" data-tab="dashboard" class:active={isActive('/dashboard')}>
     <span class="bottom-nav-icon">{@render NavIcon('layout-dashboard')}</span>
     <span class="bottom-nav-label">Home</span>
   </a>
 
-  <a href="/transactions" class="bottom-nav-item" class:active={isActive('/transactions')}>
+  <a href="/transactions" class="bottom-nav-item" data-tab="transactions" class:active={isActive('/transactions') && !showMoreSheet}>
     <span class="bottom-nav-icon">{@render NavIcon('arrow-left-right')}</span>
     <span class="bottom-nav-label">Txns</span>
   </a>
@@ -231,13 +348,14 @@
   <!-- Center Quick Add Action Button (FAB) -->
   <div class="bottom-fab-slot">
     <button type="button" class="bottom-fab-btn" onclick={() => showQuickAdd = true} aria-label="Quick Log Entry">
-      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-        <line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" />
+      <svg class="fab-icon" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3">
+        <line x1="12" y1="5.5" x2="12" y2="18.5" />
+        <line x1="5.5" y1="12" x2="18.5" y2="12" />
       </svg>
     </button>
   </div>
 
-  <a href="/budgets" class="bottom-nav-item" class:active={isActive('/budgets')}>
+  <a href="/budgets" class="bottom-nav-item" data-tab="budgets" class:active={isActive('/budgets') && !showMoreSheet}>
     <span class="bottom-nav-icon">{@render NavIcon('wallet')}</span>
     <span class="bottom-nav-label">Budgets</span>
   </a>
@@ -245,6 +363,7 @@
   <button
     type="button"
     class="bottom-nav-item"
+    data-tab="more"
     class:active={showMoreSheet}
     onclick={() => showMoreSheet = !showMoreSheet}
     aria-label="More Options"
@@ -256,8 +375,18 @@
 
 <!-- Mobile More Navigation Sheet -->
 {#if showMoreSheet}
-  <div class="mobile-more-sheet animate-slide-up">
-    <div class="sheet-handle-bar"></div>
+  <div class="mobile-more-sheet animate-slide-up" class:dragging={sheetDragging} bind:this={sheetEl} style={`transform: translateY(${sheetDrag}px);`}>
+    <div
+      class="sheet-handle-bar"
+      role="button"
+      aria-label="Drag to close"
+      tabindex="0"
+      onpointerdown={onSheetDown}
+      onpointermove={onSheetMove}
+      onpointerup={onSheetUp}
+      onpointercancel={onSheetUp}
+      title="Drag to close"
+    ></div>
     <div class="sheet-title-row">
       <h3>All App Sections</h3>
       <button class="btn btn-ghost btn-icon-sm" onclick={() => showMoreSheet = false} aria-label="Close menu">
@@ -266,7 +395,7 @@
     </div>
 
     <div class="more-grid">
-      {#each navItems as item}
+      {#each navItemsVisible as item}
         <a
           href={item.href}
           class="more-item-card"
@@ -560,15 +689,20 @@
       top: 0;
       left: 0;
       bottom: 0;
-      width: 270px !important;
+      width: 280px !important;
       transform: translateX(-100%);
       box-shadow: var(--shadow-lg);
       z-index: 250;
+      transition: transform 360ms var(--ease-slide);
+      will-change: transform;
     }
 
     .sidebar.mobile-drawer-open {
       transform: translateX(0);
     }
+
+    .sidebar.mobile-drawer-open .sidebar-brand,
+    .sidebar.mobile-drawer-open .brand-name { animation: none; }
 
     .sidebar-backdrop {
       display: block;
@@ -583,7 +717,7 @@
     /* Mobile Bottom Nav Bar */
     .mobile-bottom-nav {
       display: grid;
-      grid-template-columns: 1fr 1fr 56px 1fr 1fr;
+      grid-template-columns: 1fr 1fr 64px 1fr 1fr;
       align-items: center;
       position: fixed;
       bottom: 0;
@@ -591,10 +725,26 @@
       right: 0;
       height: 64px;
       padding-bottom: env(safe-area-inset-bottom, 4px);
-      background: rgba(19, 19, 28, 0.96);
-      backdrop-filter: blur(18px);
+      background: rgba(19, 19, 28, 0.94);
+      backdrop-filter: blur(20px) saturate(1.4);
+      -webkit-backdrop-filter: blur(20px) saturate(1.4);
       border-top: 1px solid var(--color-border-strong);
-      z-index: 100;
+      z-index: 230;
+    }
+
+    /* Sliding active indicator behind tab icons (iOS-like) */
+    .bn-indicator {
+      position: absolute;
+      top: 9px;
+      bottom: 9px;
+      left: 0;
+      border-radius: 999px;
+      background: var(--color-accent-subtle);
+      box-shadow: inset 0 0 0 1px rgba(99, 102, 241, 0.3);
+      transition: transform 340ms var(--ease-ios), width 340ms var(--ease-ios);
+      will-change: transform, width;
+      pointer-events: none;
+      z-index: 1;
     }
 
     .mobile-bottom-nav.more-open {
@@ -616,6 +766,8 @@
       cursor: pointer;
       padding: 0 2px;
       min-width: 0;
+      position: relative;
+      z-index: 2;
     }
 
     .bottom-nav-label {
@@ -651,24 +803,31 @@
     }
 
     .bottom-fab-btn {
-      width: 44px;
-      height: 44px;
+      width: 60px;
+      height: 60px;
       border-radius: 50%;
-      background: linear-gradient(135deg, var(--color-accent), #4F52D6);
+      background: linear-gradient(160deg, #8B93F8 0%, #6366F1 46%, #4F52D6 100%);
       color: #fff;
       display: flex;
       align-items: center;
       justify-content: center;
-      box-shadow: 0 4px 14px rgba(99, 102, 241, 0.45);
-      margin-top: -16px;
+      box-shadow: 0 5px 14px rgba(0, 0, 0, 0.35), inset 0 -1px 0 rgba(0, 0, 0, 0.25);
+      margin-top: -20px;
       border: 3px solid var(--color-bg);
-      transition: transform 0.15s ease, box-shadow 0.15s ease;
+      touch-action: manipulation;
+      -webkit-tap-highlight-color: transparent;
+      transition: transform 300ms var(--ease-ios), box-shadow 200ms ease;
       cursor: pointer;
+      will-change: transform;
+    }
+
+    .fab-icon {
+      filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.3));
     }
 
     .bottom-fab-btn:active {
-      transform: scale(0.9);
-      box-shadow: 0 2px 8px rgba(99, 102, 241, 0.6);
+      transform: scale(0.88) rotate(90deg);
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4), inset 0 -1px 0 rgba(0, 0, 0, 0.25);
     }
 
     /* Mobile More Navigation Sheet */
@@ -683,18 +842,29 @@
       background: var(--color-bg-card);
       border-top: 1px solid var(--color-border-strong);
       border-radius: 24px 24px 0 0;
-      padding: 12px 16px calc(20px + env(safe-area-inset-bottom, 0px)) 16px;
+      padding: 10px 16px calc(20px + env(safe-area-inset-bottom, 0px)) 16px;
       z-index: 250;
       box-shadow: 0 -8px 24px rgba(0,0,0,0.6);
       overflow-y: auto;
+      transition: transform 280ms var(--ease-ios);
+    }
+
+    .mobile-more-sheet.dragging {
+      transition: none !important;
+      overscroll-behavior-y: contain;
     }
 
     .sheet-handle-bar {
-      width: 40px;
-      height: 4px;
+      width: 44px;
+      height: 5px;
       background: var(--color-border-strong);
-      border-radius: 2px;
+      border-radius: 3px;
       margin: 4px auto 12px auto;
+      flex-shrink: 0;
+      touch-action: none;
+      cursor: ns-resize;
+      position: relative;
+      z-index: 3;
     }
 
     .sheet-title-row {

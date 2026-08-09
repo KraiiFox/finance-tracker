@@ -1,14 +1,46 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { page } from '$app/stores';
   import { api } from '$lib/api/client';
-  import type { Settings, ApiKey, Webhook, ApiKeyCreated } from '$lib/api/client';
+  import type { Settings, ApiKey, Webhook, ApiKeyCreated, User } from '$lib/api/client';
   import { auth, toasts, settings as settingsStore, autoConvert, activeTargetCurrency, exchangeRates } from '$lib/stores';
   import Modal from '$lib/components/ui/Modal.svelte';
   import ConfirmModal from '$lib/components/ui/ConfirmModal.svelte';
   import LoadingSpinner from '$lib/components/ui/LoadingSpinner.svelte';
 
-  let activeTab = $state<'profile' | 'security' | 'preferences' | 'ai' | 'apikeys' | 'webhooks'>('profile');
+  let activeTab = $state<'profile' | 'security' | 'preferences' | 'ai' | 'apikeys' | 'webhooks' | 'export' | 'users'>('profile');
+  $effect(() => {
+    const tab = $page.url.searchParams.get('tab') as string | null;
+    const valid = ['profile', 'security', 'preferences', 'ai', 'apikeys', 'webhooks', 'export', 'users'];
+    if (tab && valid.includes(tab)) activeTab = tab as typeof activeTab;
+  });
   let initialLoading = $state(false);
+
+  // Export
+  let exportFromDate = $state('');
+  let exportToDate = $state('');
+  let exportingCsv = $state(false);
+  let exportingJson = $state(false);
+
+  async function exportCsv() {
+    exportingCsv = true;
+    try {
+      await api.export.csv({ from: exportFromDate || undefined, to: exportToDate || undefined });
+      toasts.success('CSV export started');
+    } catch (err: unknown) {
+      toasts.error('Export failed', err instanceof Error ? err.message : '');
+    } finally { exportingCsv = false; }
+  }
+
+  async function exportJson() {
+    exportingJson = true;
+    try {
+      await api.export.json({ from: exportFromDate || undefined, to: exportToDate || undefined });
+      toasts.success('JSON export started');
+    } catch (err: unknown) {
+      toasts.error('Export failed', err instanceof Error ? err.message : '');
+    } finally { exportingJson = false; }
+  }
 
   // Profile form
   let profileDisplayName = $state($auth.user?.displayName ?? '');
@@ -53,6 +85,154 @@
   let creatingWebhook = $state(false);
   let testingWebhookId = $state<string | null>(null);
 
+  // Users (admin only)
+  let usersListState = $state<User[]>([]);
+  let allowRegistration = $state(true);
+  let showUserModal = $state(false);
+  let newUsername = $state('');
+  let newUserPassword = $state('');
+  let newDisplayName = $state('');
+  let newUserRole = $state<'admin' | 'user'>('user');
+  let creatingUser = $state(false);
+  let userToDelete = $state<User | null>(null);
+  let deletingUser = $state(false);
+  let userToResetPw = $state<User | null>(null);
+  let resetPw = $state('');
+  let resettingPw = $state(false);
+  let updatingUserId = $state<string | null>(null);
+  let savingRegistration = $state(false);
+
+  async function createUser() {
+    if (!newUsername || !newUserPassword) return;
+    creatingUser = true;
+    try {
+      await api.users.create({
+        username: newUsername,
+        password: newUserPassword,
+        displayName: newDisplayName || undefined,
+        role: newUserRole,
+      });
+      toasts.success('User created', newUsername);
+      showUserModal = false;
+      newUsername = '';
+      newUserPassword = '';
+      newDisplayName = '';
+      newUserRole = 'user';
+      usersListState = await api.users.list();
+    } catch (err: unknown) {
+      toasts.error('Failed to create user', err instanceof Error ? err.message : '');
+    } finally {
+      creatingUser = false;
+    }
+  }
+
+  async function toggleUserActive(u: User) {
+    updatingUserId = u.id;
+    try {
+      await api.users.update(u.id, { isActive: !u.isActive });
+      usersListState = await api.users.list();
+      toasts.success(u.isActive ? 'User disabled' : 'User enabled', u.username);
+    } catch (err: unknown) {
+      toasts.error('Failed to update user', err instanceof Error ? err.message : '');
+    } finally {
+      updatingUserId = null;
+    }
+  }
+
+  async function toggleUserRole(u: User) {
+    updatingUserId = u.id;
+    try {
+      await api.users.update(u.id, { role: u.role === 'admin' ? 'user' : 'admin' });
+      usersListState = await api.users.list();
+      toasts.success(u.username, u.role === 'admin' ? 'Demoted to user' : 'Promoted to admin');
+    } catch (err: unknown) {
+      toasts.error('Failed to update user', err instanceof Error ? err.message : '');
+    } finally {
+      updatingUserId = null;
+    }
+  }
+
+  async function confirmResetPassword() {
+    if (!userToResetPw) return;
+    if (resetPw.length < 8) {
+      toasts.error('Password must be at least 8 characters');
+      return;
+    }
+    resettingPw = true;
+    try {
+      await api.users.resetPassword(userToResetPw.id, resetPw);
+      toasts.success('Password reset', userToResetPw.username);
+      userToResetPw = null;
+      resetPw = '';
+    } catch (err: unknown) {
+      toasts.error('Failed to reset password', err instanceof Error ? err.message : '');
+    } finally {
+      resettingPw = false;
+    }
+  }
+
+  async function confirmDeleteUser() {
+    if (!userToDelete) return;
+    deletingUser = true;
+    try {
+      await api.users.delete(userToDelete.id);
+      usersListState = usersListState.filter((u) => u.id !== userToDelete?.id);
+      toasts.success('User deleted', userToDelete.username);
+      userToDelete = null;
+    } catch (err: unknown) {
+      toasts.error('Failed to delete user', err instanceof Error ? err.message : '');
+    } finally {
+      deletingUser = false;
+    }
+  }
+
+  async function toggleRegistration() {
+    savingRegistration = true;
+    try {
+      const res = await api.users.setRegistration(!allowRegistration);
+      allowRegistration = res.allowRegistration;
+      toasts.success(allowRegistration ? 'Registration enabled' : 'Registration disabled');
+    } catch (err: unknown) {
+      toasts.error('Failed to update registration setting', err instanceof Error ? err.message : '');
+    } finally {
+      savingRegistration = false;
+    }
+  }
+
+  // Self-service account actions (Danger Zone)
+  let confirmResetAllData = $state(false);
+  let resettingData = $state(false);
+  let confirmDeleteOwnAccount = $state(false);
+  let deletingOwnAccount = $state(false);
+
+  async function resetAllData() {
+    resettingData = true;
+    try {
+      await api.auth.resetData();
+      toasts.success('All data cleared', 'Your account is now empty');
+      confirmResetAllData = false;
+      setTimeout(() => window.location.reload(), 700);
+    } catch (err: unknown) {
+      toasts.error('Failed to reset data', err instanceof Error ? err.message : '');
+    } finally {
+      resettingData = false;
+    }
+  }
+
+  async function deleteOwnAccount() {
+    deletingOwnAccount = true;
+    try {
+      await api.auth.deleteAccount();
+      toasts.success('Account deleted', 'Sorry to see you go');
+      auth.logout();
+      setTimeout(() => (window.location.href = '/login'), 700);
+    } catch (err: unknown) {
+      toasts.error('Failed to delete account', err instanceof Error ? err.message : '');
+    } finally {
+      deletingOwnAccount = false;
+    }
+  }
+
   // Confirmation Modals State
   let apiKeyToDelete = $state<string | null>(null);
   let deletingApiKey = $state(false);
@@ -63,10 +243,13 @@
   async function loadData() {
     if (!currentSettings) initialLoading = true;
     try {
-      const [s, keys, hooks] = await Promise.all([
+      const isAdmin = $auth.user?.role === 'admin';
+      const [s, keys, hooks, usersList, regSetting] = await Promise.all([
         api.settings.get(),
         api.apiKeys.list(),
         api.webhooks.list(),
+        isAdmin ? api.users.list() : Promise.resolve<User[]>([]),
+        isAdmin ? api.users.getRegistration() : Promise.resolve({ allowRegistration: true }),
       ]);
       currentSettings = s;
       settingsStore.set(s);
@@ -84,6 +267,8 @@
 
       apiKeys = keys;
       webhooksList = hooks;
+      usersListState = usersList;
+      allowRegistration = regSetting.allowRegistration;
     } catch (err: unknown) {
       toasts.error('Failed to load settings', err instanceof Error ? err.message : '');
     } finally {
@@ -264,7 +449,7 @@
   <div class="page-header">
     <div>
       <h1 class="page-title">Settings</h1>
-      <p class="text-muted text-sm">Manage your profile, security, preferences, AI config, API keys, and webhooks.</p>
+      <p class="text-muted text-sm">Manage your profile, security, preferences, AI config, API keys, webhooks, and data export.</p>
     </div>
   </div>
 
@@ -289,12 +474,22 @@
       </button>
       <button type="button" class="settings-nav-item" class:active={activeTab === 'apikeys'} onclick={() => activeTab = 'apikeys'}>
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.778-7.778zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4" /></svg>
-        API Keys (IFTTT)
+        API & Integrations
       </button>
       <button type="button" class="settings-nav-item" class:active={activeTab === 'webhooks'} onclick={() => activeTab = 'webhooks'}>
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.73 21a2 2 0 0 1-3.46 0" /></svg>
         Webhooks
       </button>
+      <button type="button" class="settings-nav-item" class:active={activeTab === 'export'} onclick={() => activeTab = 'export'}>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" /></svg>
+        Export
+      </button>
+      {#if $auth.user?.role === 'admin'}
+        <button type="button" class="settings-nav-item" class:active={activeTab === 'users'} onclick={() => activeTab = 'users'}>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" /></svg>
+          Users
+        </button>
+      {/if}
     </div>
 
     <!-- Main Content Panel (Instant CSS Display Toggle) -->
@@ -327,7 +522,7 @@
         <!-- Panel 2: Security -->
         <div style:display={activeTab === 'security' ? 'block' : 'none'}>
           <h3>Security & Password</h3>
-          <p class="text-sm text-muted" style="margin-bottom:20px;">Update your account password with Argon2id protection.</p>
+          <p class="text-sm text-muted" style="margin-bottom:20px;">Change your account password.</p>
           <div class="flex-col gap-4" style="max-width:480px;">
             <div class="form-group">
               <label class="form-label" for="curr-pass">Current Password</label>
@@ -345,6 +540,27 @@
               {#if savingPassword}<LoadingSpinner size={14} color="#fff" />{/if}
               Update Password
             </button>
+          </div>
+
+          <hr class="divider" style="margin:28px 0;" />
+
+          <h3 class="danger-title">Danger Zone</h3>
+
+          <div class="flex-col gap-3">
+            <div class="danger-row">
+              <div>
+                <div class="font-semibold text-sm">Clear all data</div>
+                <div class="text-xs text-muted">Deletes all transactions, categories, bills, budgets, automation rules, and AI conversations. This action cannot be undone.</div>
+              </div>
+              <button type="button" class="btn btn-secondary" onclick={() => confirmResetAllData = true}>Clear all data</button>
+            </div>
+            <div class="danger-row">
+              <div>
+                <div class="font-semibold text-sm">Delete account</div>
+                <div class="text-xs text-muted">Permanently deletes this account and all of its data. This action cannot be undone.</div>
+              </div>
+              <button type="button" class="btn btn-danger" onclick={() => confirmDeleteOwnAccount = true}>Delete account</button>
+            </div>
           </div>
         </div>
 
@@ -489,6 +705,27 @@
               {/each}
             </div>
           {/if}
+
+          <div style="max-width:640px;">
+            <h4 style="margin:28px 0 12px;font-size:0.95rem;">REST API</h4>
+            <p class="text-sm text-muted" style="margin-bottom:14px;">Use the API with IFTTT, iOS Shortcuts, or Home Assistant. Authenticate with an API key (<code class="font-mono" style="color:var(--color-text-secondary);">x-api-key</code> header).</p>
+            <div class="export-endpoints">
+              {#each [
+                { method: 'GET', path: '/api/transactions', desc: 'List transactions' },
+                { method: 'POST', path: '/api/transactions', desc: 'Create transaction' },
+                { method: 'GET', path: '/api/analytics/summary', desc: 'Get financial summary' },
+                { method: 'GET', path: '/api/export/json', desc: 'Export as JSON' },
+                { method: 'GET', path: '/api/bills', desc: 'List recurring bills' },
+              ] as ep}
+                <div class="endpoint-row">
+                  <span class="method-badge method-{ep.method.toLowerCase()}">{ep.method}</span>
+                  <code class="font-mono text-sm" style="color:var(--color-text-secondary);">{ep.path}</code>
+                  <span class="text-muted text-sm">{ep.desc}</span>
+                </div>
+              {/each}
+            </div>
+            <p class="text-xs text-muted" style="margin-top:12px;">Full API docs: <a href="/api/docs" target="_blank" style="color:var(--color-accent);">{$page.url.host}/api/docs</a></p>
+          </div>
         </div>
 
         <!-- Panel 6: Webhooks -->
@@ -523,6 +760,149 @@
                   </div>
                 </div>
               {/each}
+            </div>
+          {/if}
+        </div>
+
+        <!-- Panel 7: Export -->
+        <div style:display={activeTab === 'export' ? 'block' : 'none'}>
+          <h3>Export Data</h3>
+          <p class="text-sm text-muted" style="margin-bottom:20px;">Download your transactions in CSV or JSON.</p>
+
+          <div class="grid-2" style="max-width:480px;margin-bottom:20px;">
+            <div class="form-group">
+              <label class="form-label" for="export-from">From Date (optional)</label>
+              <input id="export-from" type="date" class="form-input" bind:value={exportFromDate} />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="export-to">To Date (optional)</label>
+              <input id="export-to" type="date" class="form-input" bind:value={exportToDate} />
+            </div>
+          </div>
+
+          <div style="display:flex;flex-direction:column;gap:12px;max-width:600px;">
+            <div class="export-option">
+              <div class="export-info">
+                <div class="export-icon" style="background:var(--color-income-subtle);color:var(--color-income);">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /><line x1="16" y1="13" x2="8" y2="13" /><line x1="16" y1="17" x2="8" y2="17" /><polyline points="10 9 9 9 8 9" /></svg>
+                </div>
+                <div>
+                  <div class="font-semibold text-sm">CSV</div>
+                  <div class="text-muted text-sm">Spreadsheet-compatible. Works with Excel, Google Sheets.</div>
+                </div>
+              </div>
+              <button class="btn btn-secondary" onclick={exportCsv} disabled={exportingCsv}>
+                {#if exportingCsv}<LoadingSpinner size={14} />{:else}
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" /></svg>
+                {/if}
+                Export
+              </button>
+            </div>
+
+            <div class="export-option">
+              <div class="export-info">
+                <div class="export-icon" style="background:var(--color-info-subtle);color:var(--color-info);">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 18 22 12 16 6" /><polyline points="8 6 2 12 8 18" /></svg>
+                </div>
+                <div>
+                  <div class="font-semibold text-sm">JSON</div>
+                  <div class="text-muted text-sm">Machine-readable. Ideal for IFTTT and automations.</div>
+                </div>
+              </div>
+              <button class="btn btn-secondary" onclick={exportJson} disabled={exportingJson}>
+                {#if exportingJson}<LoadingSpinner size={14} />{:else}
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" /></svg>
+                {/if}
+                Export
+              </button>
+            </div>
+          </div>
+        </div>
+      <!-- Panel 8: Users (admin only) -->
+        <div style:display={activeTab === 'users' ? 'block' : 'none'}>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:20px;gap:16px;flex-wrap:wrap;">
+            <div>
+              <h3>Users & Access</h3>
+              <p class="text-sm text-muted">Create accounts, assign roles, enable or disable sign-ups.</p>
+            </div>
+            <div style="display:flex;gap:10px;">
+              <button type="button" class="btn btn-primary btn-sm" onclick={() => showUserModal = true}>
+                Add User
+              </button>
+            </div>
+          </div>
+
+          <div class="flex-col gap-3" style="margin-bottom:16px;">
+            <div class="registration-row card-sm">
+              <div>
+                <div class="font-semibold text-sm">Public registration</div>
+                <div class="text-xs text-muted">
+                  {allowRegistration
+                    ? 'Anyone can create an account from the sign-up page.'
+                    : 'Sign-ups are closed — accounts are created by an administrator.'}
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={allowRegistration}
+                aria-label="Toggle public registration"
+                class="switch"
+                class:on={allowRegistration}
+                onclick={toggleRegistration}
+                disabled={savingRegistration}
+              ></button>
+            </div>
+          </div>
+
+          {#if usersListState.length === 0}
+            <p class="text-sm text-muted">No users found.</p>
+          {:else}
+            <div class="table-wrapper">
+              <table class="table">
+                <thead>
+                  <tr>
+                    <th>User</th>
+                    <th>Role</th>
+                    <th>Status</th>
+                    <th>Created</th>
+                    <th style="text-align:right;">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {#each usersListState as u}
+                    <tr>
+                      <td>
+                        <div class="font-semibold text-sm">{u.displayName}</div>
+                        <div class="text-xs text-muted">@{u.username}</div>
+                      </td>
+                      <td><span class="badge" class:bad-admin={u.role === 'admin'}>{u.role === 'admin' ? 'Admin' : 'User'}</span></td>
+                      <td><span class="text-sm" class:text-muted={!u.isActive}>{u.isActive ? 'Active' : 'Disabled'}</span></td>
+                      <td class="text-sm text-muted">{u.createdAt ? new Date(u.createdAt).toLocaleDateString([]) : '—'}</td>
+                      <td>
+                        <div style="display:flex;gap:6px;justify-content:flex-end;">
+                          <button type="button" class="btn btn-secondary btn-sm" title="Toggle admin role"
+                            onclick={() => toggleUserRole(u)} disabled={updatingUserId === u.id || u.id === $auth.user?.id}>
+                            {u.role === 'admin' ? 'Revoke admin' : 'Make admin'}
+                          </button>
+                          <button type="button" class="btn btn-secondary btn-sm" title="Enable or disable account"
+                            onclick={() => toggleUserActive(u)} disabled={updatingUserId === u.id || u.id === $auth.user?.id}>
+                            {u.isActive ? 'Disable' : 'Enable'}
+                          </button>
+                          <button type="button" class="btn btn-ghost btn-icon-sm" title="Reset password"
+                            onclick={() => { userToResetPw = u; resetPw = ''; }}>
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.778-7.778zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4" /></svg>
+                          </button>
+                          <button type="button" class="btn btn-ghost btn-icon-sm" title="Delete user"
+                            onclick={() => userToDelete = u}>
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  {/each}
+                </tbody>
+              </table>
             </div>
           {/if}
         </div>
@@ -611,6 +991,92 @@
   onconfirm={confirmDeleteWebhook}
 />
 
+<!-- Modal: Add User -->
+<Modal open={showUserModal} title="Add User" onclose={() => showUserModal = false}>
+  <div class="flex-col gap-4">
+    <div class="form-group">
+      <label class="form-label" for="user-username">Username</label>
+      <input id="user-username" type="text" class="form-input" placeholder="e.g. jessica" bind:value={newUsername} />
+    </div>
+    <div class="form-group">
+      <label class="form-label" for="user-name">Display Name</label>
+      <input id="user-name" type="text" class="form-input" placeholder="e.g. Jessica Lee" bind:value={newDisplayName} />
+    </div>
+    <div class="form-group">
+      <label class="form-label" for="user-password">Password</label>
+      <input id="user-password" type="password" class="form-input" placeholder="At least 8 characters" bind:value={newUserPassword} />
+    </div>
+    <div class="form-group">
+      <label class="form-label" for="user-role">Role</label>
+      <select id="user-role" class="form-input" bind:value={newUserRole}>
+        <option value="user">User — standard access</option>
+        <option value="admin">Admin — full access incl. user management</option>
+      </select>
+    </div>
+    <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:12px;">
+      <button type="button" class="btn btn-secondary" onclick={() => showUserModal = false}>Cancel</button>
+      <button type="button" class="btn btn-primary" onclick={createUser} disabled={creatingUser || !newUsername || !newUserPassword}>
+        {#if creatingUser}<LoadingSpinner size={14} color="#fff" />{/if}
+        Create User
+      </button>
+    </div>
+  </div>
+</Modal>
+
+<!-- Modal: Reset Password -->
+<Modal open={userToResetPw !== null} title="Reset Password" onclose={() => userToResetPw = null}>
+  <div class="flex-col gap-4">
+    <p class="text-sm text-muted">
+      Set a new password for <strong style="color:var(--color-text-primary);">@{userToResetPw?.username}</strong>.
+      They will be signed out on their next refresh.
+    </p>
+    <div class="form-group">
+      <label class="form-label" for="reset-pw">New Password</label>
+      <input id="reset-pw" type="password" class="form-input" placeholder="At least 8 characters" bind:value={resetPw} />
+    </div>
+    <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:12px;">
+      <button type="button" class="btn btn-secondary" onclick={() => userToResetPw = null}>Cancel</button>
+      <button type="button" class="btn btn-primary" onclick={confirmResetPassword} disabled={resettingPw}>
+        {#if resettingPw}<LoadingSpinner size={14} color="#fff" />{/if}
+        Reset Password
+      </button>
+    </div>
+  </div>
+</Modal>
+
+<!-- Modal: Delete User -->
+<ConfirmModal
+  open={userToDelete !== null}
+  title="Delete User"
+  message={`Delete @${userToDelete?.username}? This permanently removes their account, transactions, categories and settings.`}
+  confirmText="Delete User"
+  loading={deletingUser}
+  oncancel={() => userToDelete = null}
+  onconfirm={confirmDeleteUser}
+/>
+
+<!--- Modal: Confirm reset own data -->
+<ConfirmModal
+  open={confirmResetAllData}
+  title="Clear all data"
+  message="This will delete all transactions, categories, bills, budgets, automation rules, and AI conversations. This action cannot be undone."
+  confirmText="Clear all data"
+  loading={resettingData}
+  oncancel={() => confirmResetAllData = false}
+  onconfirm={resetAllData}
+/>
+
+<!-- Modal: Confirm delete own account -->
+<ConfirmModal
+  open={confirmDeleteOwnAccount}
+  title="Delete account"
+  message="This will permanently delete your account and all of its data. This action cannot be undone."
+  confirmText="Delete account"
+  loading={deletingOwnAccount}
+  oncancel={() => confirmDeleteOwnAccount = false}
+  onconfirm={deleteOwnAccount}
+/>
+
 <style>
   .settings-layout {
     display: flex;
@@ -663,4 +1129,49 @@
     border-radius: var(--radius-lg);
     background: var(--color-bg-elevated);
   }
+
+  .registration-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-lg);
+    background: var(--color-bg-elevated);
+  }
+
+  .danger-title {
+    color: var(--color-expense);
+  }
+
+  .danger-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 14px 16px;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-lg);
+    background: var(--color-bg-elevated);
+  }
+
+  .export-option {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 16px;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-lg);
+    background: var(--color-bg-elevated);
+  }
+  .export-info { display: flex; align-items: center; gap: 14px; flex: 1; }
+  .export-icon { width: 44px; height: 44px; border-radius: var(--radius); display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+  .export-endpoints { display: flex; flex-direction: column; gap: 6px; }
+  .endpoint-row { display: flex; align-items: center; gap: 12px; padding: 8px 10px; background: var(--color-bg-elevated); border-radius: var(--radius-sm); }
+  .method-badge { padding: 2px 7px; border-radius: 4px; font-size: 0.714rem; font-weight: 600; font-family: monospace; }
+  .method-get { background: var(--color-income-subtle); color: var(--color-income); }
+  .method-post { background: var(--color-accent-subtle); color: var(--color-accent); }
+
+  .badge.bad-admin { background: var(--color-accent-subtle); color: var(--color-accent); }
 </style>

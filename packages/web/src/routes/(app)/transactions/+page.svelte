@@ -8,6 +8,7 @@
   import LoadingSpinner from '$lib/components/ui/LoadingSpinner.svelte';
   import TransactionModal from '$lib/components/ui/TransactionModal.svelte';
   import TagInput from '$lib/components/ui/TagInput.svelte';
+  import SwipeRow from '$lib/components/ui/SwipeRow.svelte';
   import { categoryIconEmoji } from '$lib/components/ui/categoryIcons';
 
   let loading = $state(true);
@@ -407,44 +408,48 @@
       <div class="mobile-tx-cards">
         {#each transactions as tx}
           {@const convertedInfo = formatAmountWithConversion(tx.amount, tx.currency)}
-          <div class="mobile-tx-card">
-            <div class="mobile-tx-main">
-              <div class="mobile-cat-pill" style="background:{tx.categoryColor ?? '#6366F1'}18;">
-                <span class="color-dot" style="background:{tx.categoryColor ?? '#6366F1'};"></span>
-              </div>
-              <div class="mobile-tx-details min-w-0">
-                <div class="mobile-tx-title truncate">{tx.description}</div>
-                <div class="mobile-tx-sub">
-                  <span class="mobile-tx-date">{tx.date}</span>
-                  {#if tx.categoryName}
-                    <span class="mobile-tx-dot">•</span>
-                    <span class="mobile-tx-cat truncate">{tx.categoryName}</span>
+          <SwipeRow>
+            {#snippet actions()}
+              <button type="button" class="sw-action sw-edit" onclick={() => openEdit(tx)}>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" /><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" /></svg>
+                <span>Edit</span>
+              </button>
+              <button type="button" class="sw-action sw-delete" onclick={() => { deletingId = tx.id; showDeleteModal = true; }}>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></svg>
+                <span>Delete</span>
+              </button>
+            {/snippet}
+            <div class="mobile-tx-card">
+              <div class="mobile-tx-main">
+                <div class="mobile-cat-pill" style="background:{tx.categoryColor ?? '#6366F1'}18;">
+                  <span class="color-dot" style="background:{tx.categoryColor ?? '#6366F1'};"></span>
+                </div>
+                <div class="mobile-tx-details min-w-0">
+                  <div class="mobile-tx-title truncate">{tx.description}</div>
+                  <div class="mobile-tx-sub">
+                    <span class="mobile-tx-date">{tx.date}</span>
+                    {#if tx.categoryName}
+                      <span class="mobile-tx-dot">•</span>
+                      <span class="mobile-tx-cat truncate">{tx.categoryName}</span>
+                    {/if}
+                  </div>
+                  {#if tx.tags.length > 0}
+                    <div class="mobile-tx-tags">
+                      {#each tx.tags as tag}
+                        <span class="badge badge-default text-xs">{tag}</span>
+                      {/each}
+                    </div>
                   {/if}
                 </div>
-                {#if tx.tags.length > 0}
-                  <div class="mobile-tx-tags">
-                    {#each tx.tags as tag}
-                      <span class="badge badge-default text-xs">{tag}</span>
-                    {/each}
-                  </div>
-                {/if}
               </div>
-            </div>
 
-            <div class="mobile-tx-right">
-              <div class="mobile-tx-amount {tx.type === 'income' ? 'text-income' : 'text-expense'}">
-                {tx.type === 'income' ? '+' : '-'}{convertedInfo.formatted}
-              </div>
-              <div class="mobile-tx-actions">
-                <button class="btn btn-ghost btn-icon-sm" onclick={() => openEdit(tx)} title="Edit">
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" /><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" /></svg>
-                </button>
-                <button class="btn btn-ghost btn-icon-sm text-expense" onclick={() => { deletingId = tx.id; showDeleteModal = true; }} title="Delete">
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></svg>
-                </button>
+              <div class="mobile-tx-right">
+                <div class="mobile-tx-amount {tx.type === 'income' ? 'text-income' : 'text-expense'}">
+                  {tx.type === 'income' ? '+' : '-'}{convertedInfo.formatted}
+                </div>
               </div>
             </div>
-          </div>
+          </SwipeRow>
         {/each}
       </div>
 
@@ -619,10 +624,26 @@
       font-weight: 700;
     }
 
-    .mobile-tx-actions {
+    .sw-action {
       display: flex;
-      gap: 4px;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 3px;
+      width: 76px;
+      border: none;
+      cursor: pointer;
+      color: #fff;
+      font-size: 0.72rem;
+      font-weight: 600;
+      -webkit-tap-highlight-color: transparent;
+      transition: filter 150ms var(--ease-ios);
     }
+
+    .sw-action:active { filter: brightness(1.15); }
+
+    .sw-edit { background: #34d399; border-radius: 14px 0 0 0; }
+    .sw-delete { background: #f87171; border-radius: 0 14px 0 0; }
   }
 
   .pagination-bar {

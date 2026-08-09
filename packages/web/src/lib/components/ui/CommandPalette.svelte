@@ -26,7 +26,8 @@
     { label: 'Automations', href: '/automations', category: 'Navigation', icon: 'zap' },
     { label: 'Tax Center', href: '/tax', category: 'Navigation', icon: 'receipt' },
     { label: 'AI Assistant', href: '/ai', category: 'Navigation', icon: 'sparkles' },
-    { label: 'Export Data', href: '/export', category: 'Navigation', icon: 'download' },
+    { label: 'API & Integrations', href: '/settings?tab=apikeys', category: 'Navigation', icon: 'key' },
+    { label: 'Export Data', href: '/settings?tab=export', category: 'Navigation', icon: 'download' },
     { label: 'Settings', href: '/settings', category: 'Navigation', icon: 'settings' },
   ];
 
@@ -288,6 +289,10 @@
                       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2H2v10l11.29 11.29a1 1 0 0 0 1.41 0l7.3-7.3a1 1 0 0 0 0-1.41L12 2z"/><circle cx="7" cy="7" r="1.5" fill="currentColor"/></svg>
                     {:else if item.icon === 'sparkles'}
                       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/></svg>
+                    {:else if item.icon === 'key'}
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/></svg>
+                    {:else if item.icon === 'download'}
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
                     {:else if item.icon === 'plus-circle'}
                       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
                     {:else if item.icon === 'arrow-up-right'}

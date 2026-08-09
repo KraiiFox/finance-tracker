@@ -43,6 +43,8 @@ export async function seedDefaultUser(username: string, password: string) {
     username,
     passwordHash,
     displayName: 'Admin User',
+    role: 'admin',
+    isActive: true,
     createdAt: nowStr,
     updatedAt: nowStr,
   }).run();

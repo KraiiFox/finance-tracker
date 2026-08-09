@@ -99,6 +99,7 @@ export const api = {
       request<{ accessToken: string; user: User }>('POST', '/auth/login', { username, password }, { skipAuth: true }),
     register: (data: { username: string; password: string; displayName?: string; email?: string }) =>
       request<{ accessToken: string; user: User }>('POST', '/auth/register', data, { skipAuth: true }),
+    config: () => request<{ allowRegistration: boolean }>('GET', '/auth/config', undefined, { skipAuth: true }),
     logout: () => request<void>('POST', '/auth/logout'),
     refresh: () => request<{ accessToken: string }>('POST', '/auth/refresh', undefined, { skipAuth: true }),
     me: () => request<User>('GET', '/auth/me'),
@@ -106,6 +107,8 @@ export const api = {
       request<void>('PUT', '/auth/change-password', { currentPassword, newPassword }),
     updateProfile: (data: { displayName?: string; email?: string | null }) =>
       request<void>('PUT', '/auth/profile', data),
+    resetData: () => request<{ success: boolean; message?: string }>('POST', '/auth/reset-data'),
+    deleteAccount: () => request<{ success: boolean }>('POST', '/auth/delete-account'),
   },
 
   // Transactions
@@ -229,6 +232,20 @@ export const api = {
     delete: (id: string) => request<void>('DELETE', `/api-keys/${id}`),
   },
 
+  // Users (admin only)
+  users: {
+    list: () => request<User[]>('GET', '/users'),
+    create: (data: { username: string; password: string; displayName?: string; email?: string; role?: 'admin' | 'user' }) =>
+      request<User>('POST', '/users', data),
+    update: (id: string, data: { role?: 'admin' | 'user'; isActive?: boolean; displayName?: string; email?: string | null }) =>
+      request<User>('PUT', `/users/${id}`, data),
+    resetPassword: (id: string, password: string) => request<{ success: boolean }>('PUT', `/users/${id}/password`, { password }),
+    delete: (id: string) => request<void>('DELETE', `/users/${id}`),
+    getRegistration: () => request<{ allowRegistration: boolean }>('GET', '/users/registration'),
+    setRegistration: (allowRegistration: boolean) =>
+      request<{ allowRegistration: boolean }>('PUT', '/users/registration', { allowRegistration }),
+  },
+
   // Webhooks
   webhooks: {
     list: () => request<Webhook[]>('GET', '/webhooks'),
@@ -277,6 +294,8 @@ export interface User {
   username: string;
   displayName: string;
   email?: string | null;
+  role?: 'admin' | 'user';
+  isActive?: boolean;
   createdAt?: string;
 }
 
