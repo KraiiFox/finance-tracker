@@ -73,7 +73,7 @@
   let bothCategories = $derived(categories.filter(c => c.type === 'both'));
 </script>
 
-<svelte:head><title>Categories — Finance Tracker</title></svelte:head>
+
 
 <div class="page">
   <div class="page-header">

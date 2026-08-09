@@ -381,6 +381,8 @@
                 stroke-opacity={active ? 0.85 : dimmed ? 0.08 : 0.38}
                 class="sankey-link"
                 style="animation-delay: {idx * 30}ms;"
+                role="img"
+                aria-label={`Flow: ${link.name}`}
                 onmouseenter={(e) => {
                   hoveredLinkKey = link.key;
                   const rect = wrapperRef?.getBoundingClientRect() || { left: 0, top: 0 };
@@ -414,6 +416,9 @@
                 class:is-dimmed={dimmed}
                 class:is-active={active}
                 style="animation-delay: {idx * 40}ms;"
+                role="button"
+                tabindex={node.type === 'category' && !selectedCategory ? 0 : -1}
+                aria-label={node.name}
                 onmouseenter={(e) => {
                   hoveredNodeId = node.id;
                   const rect = wrapperRef?.getBoundingClientRect() || { left: 0, top: 0 };
@@ -433,6 +438,12 @@
                 }}
                 onclick={() => {
                   if (node.type === 'category' && !selectedCategory) {
+                    selectedCategory = node.name;
+                  }
+                }}
+                onkeydown={(e) => {
+                  if (node.type === 'category' && !selectedCategory && (e.key === 'Enter' || e.key === ' ')) {
+                    e.preventDefault();
                     selectedCategory = node.name;
                   }
                 }}

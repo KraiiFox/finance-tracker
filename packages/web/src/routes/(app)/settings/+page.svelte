@@ -258,9 +258,7 @@
   }
 </script>
 
-<svelte:head>
-  <title>Settings — Finance Tracker</title>
-</svelte:head>
+
 
 <div class="page">
   <div class="page-header">
@@ -571,7 +569,7 @@
       <input id="webhook-url" type="url" class="form-input" placeholder="https://maker.ifttt.com/trigger/..." bind:value={webhookUrl} />
     </div>
     <div class="form-group">
-      <label class="form-label">Subscribed Events</label>
+      <span class="form-label">Subscribed Events</span>
       <div style="display:flex;flex-direction:column;gap:6px;">
         {#each ['transaction.created', 'transaction.updated', 'transaction.deleted', 'bill.created', 'bill.paid'] as evt}
           <label style="display:flex;align-items:center;gap:8px;font-size:0.886rem;cursor:pointer;">

@@ -31,7 +31,7 @@
   }
 </script>
 
-<svelte:head><title>Sign In — Finance Tracker</title></svelte:head>
+
 
 <div class="login-card animate-scale-in">
   <div class="login-brand">

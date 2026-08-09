@@ -98,9 +98,7 @@
   }
 </script>
 
-<svelte:head>
-  <title>Automations & Rules — Finance Tracker</title>
-</svelte:head>
+
 
 <div class="page">
   <div class="page-header">

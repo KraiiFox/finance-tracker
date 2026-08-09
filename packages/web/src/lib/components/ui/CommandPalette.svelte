@@ -76,8 +76,9 @@
         icon: 'refresh-cw',
         badge: $autoConvert ? 'ON' : 'OFF',
         action: () => {
-          autoConvert.update(v => !v);
-          toasts.info('Currency Conversion', `Auto-convert is now ${!$autoConvert ? 'disabled' : 'enabled'}`);
+          const next = !$autoConvert;
+          autoConvert.set(next);
+          toasts.info('Currency Conversion', `Auto-convert is now ${next ? 'enabled' : 'disabled'}`);
           closePalette();
         }
       },
@@ -508,14 +509,6 @@
     gap: 8px;
     flex-shrink: 0;
     margin-left: 12px;
-  }
-
-  .cmd-item-category {
-    font-size: 11px;
-    color: #66667A;
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
-    font-weight: 600;
   }
 
   .cmd-item-badge {

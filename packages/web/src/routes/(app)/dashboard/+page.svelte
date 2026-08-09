@@ -178,7 +178,7 @@
   );
 </script>
 
-<svelte:head><title>Dashboard — Finance Tracker</title></svelte:head>
+
 
 <div class="page">
   <div class="page-header">

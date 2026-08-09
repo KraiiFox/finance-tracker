@@ -29,7 +29,7 @@
   }
 </script>
 
-<svelte:head><title>Export — Finance Tracker</title></svelte:head>
+
 
 <div class="page">
   <div class="page-header">
@@ -44,12 +44,12 @@
 
     <div class="grid-2" style="margin-bottom:24px;">
       <div class="form-group">
-        <label class="form-label">From Date (optional)</label>
-        <input type="date" class="form-input" bind:value={fromDate} />
+        <label class="form-label" for="export-from">From Date (optional)</label>
+        <input id="export-from" type="date" class="form-input" bind:value={fromDate} />
       </div>
       <div class="form-group">
-        <label class="form-label">To Date (optional)</label>
-        <input type="date" class="form-input" bind:value={toDate} />
+        <label class="form-label" for="export-to">To Date (optional)</label>
+        <input id="export-to" type="date" class="form-input" bind:value={toDate} />
       </div>
     </div>
 

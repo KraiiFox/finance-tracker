@@ -143,9 +143,10 @@
       <!-- Emoji Selection -->
       <div class="form-group">
         <div class="label-row">
-          <label class="form-label">Category Emoji / Icon</label>
+          <label class="form-label" for="cm-icon">Category Emoji / Icon</label>
           <input
             type="text"
+            id="cm-icon"
             class="custom-emoji-input"
             placeholder="Type custom emoji..."
             bind:value={icon}
@@ -170,11 +171,12 @@
       <!-- Theme Color & Custom Color Picker -->
       <div class="form-group">
         <div class="label-row">
-          <label class="form-label">Theme Color</label>
+          <label class="form-label" for="cm-color">Theme Color</label>
           <div class="color-picker-wrapper">
             <span class="color-hex-label">{color.toUpperCase()}</span>
             <input
               type="color"
+              id="cm-color"
               class="color-picker-input"
               bind:value={color}
               aria-label="Custom Color Picker"

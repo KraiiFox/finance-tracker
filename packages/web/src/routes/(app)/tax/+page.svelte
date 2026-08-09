@@ -78,9 +78,7 @@
   }
 </script>
 
-<svelte:head>
-  <title>Submission-Ready IRS / LHDN Tax Return — Finance Tracker</title>
-</svelte:head>
+
 
 <div class="page print-page">
   <!-- Interactive Web Header (Hidden during printing) -->

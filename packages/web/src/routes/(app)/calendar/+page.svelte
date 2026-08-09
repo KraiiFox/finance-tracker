@@ -252,9 +252,7 @@
   let selectedDayData = $derived(selectedDateStr ? getDayData(selectedDateStr) : null);
 </script>
 
-<svelte:head>
-  <title>Financial Calendar — Finance Tracker</title>
-</svelte:head>
+
 
 <div class="calendar-page">
   <!-- Header -->

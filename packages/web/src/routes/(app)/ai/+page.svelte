@@ -164,7 +164,7 @@
   }
 </script>
 
-<svelte:head><title>AI Assistant — Finance Tracker</title></svelte:head>
+
 
 <div class="ai-layout">
   <!-- Mobile History Backdrop -->

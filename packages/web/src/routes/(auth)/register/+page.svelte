@@ -42,7 +42,7 @@
   }
 </script>
 
-<svelte:head><title>Create Account — Finance Tracker</title></svelte:head>
+
 
 <div class="login-card animate-scale-in">
   <div class="login-brand">

@@ -47,7 +47,7 @@
       if (budgetToEdit) {
         name = budgetToEdit.name;
         amount = String(budgetToEdit.amount);
-        period = budgetToEdit.period || 'monthly';
+        period = (budgetToEdit.period || 'monthly') as 'weekly' | 'monthly' | 'quarterly' | 'yearly';
         categoryId = budgetToEdit.categoryId ?? '';
         startDate = budgetToEdit.startDate;
         isActive = budgetToEdit.isActive;

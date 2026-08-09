@@ -195,7 +195,7 @@
   );
 </script>
 
-<svelte:head><title>Transactions — Finance Tracker</title></svelte:head>
+
 
 <div class="page">
   <div class="page-header">
@@ -352,7 +352,7 @@
                   {#if tx.tags.length > 0}
                     <div style="display:flex;gap:4px;margin-top:4px;flex-wrap:wrap;">
                       {#each tx.tags as tag}
-                        <button type="button" class="badge badge-default" style="cursor:pointer;" onclick={() => { filterTag = tag; currentPage=1; load(); }}>
+                        <button type="button" class="badge badge-default" style="cursor:pointer;" onclick={() => { filterTags = filterTags.includes(tag) ? filterTags.filter(t => t !== tag) : [...filterTags, tag]; }}>
                           {tag}
                         </button>
                       {/each}

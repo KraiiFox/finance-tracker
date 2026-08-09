@@ -110,7 +110,7 @@
   }, 0));
 </script>
 
-<svelte:head><title>Recurring Bills — Finance Tracker</title></svelte:head>
+
 
 <div class="page">
   <div class="page-header">
