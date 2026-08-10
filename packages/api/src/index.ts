@@ -26,6 +26,7 @@ import apiKeyRoutes from './routes/apikeys.js';
 import settingsRoutes from './routes/settings.js';
 import webhookRoutes from './routes/webhooks.js';
 import exportRoutes from './routes/export.js';
+import importRoutes from './routes/import.js';
 import aiRoutes from './routes/ai.js';
 import ruleRoutes from './routes/rules.js';
 import paymentMethodRoutes from './routes/paymentMethods.js';
@@ -58,10 +59,8 @@ async function buildApp() {
 
   // Rate limiting — global limit (generous for single-user/local use)
   await fastify.register(fastifyRateLimit, {
-    max: 1000,
+    max: 5000,
     timeWindow: '1 minute',
-    onExceeding: (request) =>
-      request.log.warn({ url: request.url, ip: request.ip }, 'rate limit 80% reached'),
     onExceeded: (request) =>
       request.log.error({ url: request.url, ip: request.ip }, 'rate limit exceeded'),
   });
@@ -121,6 +120,7 @@ async function buildApp() {
   await fastify.register(aiRoutes, { prefix: '/api/ai' });
   await fastify.register(ruleRoutes, { prefix: '/api/rules' });
   await fastify.register(paymentMethodRoutes, { prefix: '/api/payment-methods' });
+  await fastify.register(importRoutes, { prefix: '/api/import' });
 
   // Health check (public)
   fastify.get('/api/health', { config: { public: true } }, async () => ({

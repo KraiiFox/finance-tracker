@@ -8,16 +8,17 @@ import { triggerWebhooks } from '../services/webhooks.js';
 import { getUserCurrency, sumIntoCurrency } from '../services/currency.js';
 import OpenAI from 'openai';
 
-function getSystemPrompt(userCurrency: string) {
+function getSystemPrompt(userCurrency: string, todayDate: string, userTimezone: string) {
   return `You are an advanced, autonomous personal finance manager embedded in a secure financial tracking application.
 You can query and analyze financial data AND actively manage the user's transactions, recurring bills, budgets, categories, payment methods, and automation rules when requested.
 
 USER PREFERENCES & CONTEXT:
+- Today's Date: ${todayDate} (timezone: ${userTimezone}). Use this as the reference for any date-relative request such as "this month", "last week", "current balance", etc.
 - Primary Currency: ${userCurrency} (Format currency values using ${userCurrency}, e.g. **${userCurrency} 1,234.56** or **$1,234.56**).
 
 CORE CAPABILITIES & TOOLS:
 - Data Queries: search_transactions, get_spending_by_category, get_monthly_trends, get_recurring_bills_status, get_budget_analysis, get_categories, get_payment_methods, generate_tax_report.
-- Management / Mutations: add_transaction, update_transaction, delete_transaction, create_budget, add_recurring_bill, mark_bill_paid, create_category, create_auto_rule.
+- Management / Mutations: add_transaction, update_transaction, delete_transaction, create_budget, add_recurring_bill, mark_bill_paid, create_category, update_category, delete_category, create_auto_rule.
 
 INLINE CARD WIDGET PRESENTATION INSTRUCTIONS:
 1. Every tool execution result returns a unique 'cardId' property in its JSON output (e.g. "card_search_transactions_a1b2c3").
@@ -308,7 +309,42 @@ const AI_TOOLS: OpenAI.ChatCompletionTool[] = [
           name: { type: 'string', description: 'Category name' },
           type: { type: 'string', enum: ['expense', 'income', 'both'], default: 'expense' },
           color: { type: 'string', description: 'Hex color code (e.g. #6366F1)' },
-          icon: { type: 'string', description: 'Icon identifier' },
+          icon: {
+            type: 'string',
+            description: 'Icon identifier. Valid options: utensils, food, coffee, home, car, transit, bus, train, plane, shopping-bag, shopping, heart-pulse, health, clapperboard, entertainment, gamepad-2, zap, utilities, repeat, book-open, education, briefcase, salary, income, laptop, tech, trending-up, investing, plus-circle, circle-ellipsis, wallet, gift, phone, wifi, fuel, camera, dumbbell, tv, music',
+          },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'update_category',
+      description: 'Update an existing category: rename it, or change its type (expense/income/both), color, or icon.',
+      parameters: {
+        type: 'object',
+        required: ['name'],
+        properties: {
+          name: { type: 'string', description: 'Current name of the category to update' },
+          newName: { type: 'string', description: 'Optional new name for the category' },
+          type: { type: 'string', enum: ['expense', 'income', 'both'], description: 'Optional new type' },
+          color: { type: 'string', description: 'Optional new hex color code (e.g. #6366F1)' },
+          icon: { type: 'string', description: 'Optional new icon identifier' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'delete_category',
+      description: 'Delete a category. Transactions assigned to it will have their category removed.',
+      parameters: {
+        type: 'object',
+        required: ['name'],
+        properties: {
+          name: { type: 'string', description: 'Name of the category to delete' },
         },
       },
     },
@@ -938,7 +974,35 @@ async function executeTool(userId: string, name: string, args: Record<string, an
       createdAt: now(),
     }).run();
 
-    return { success: true, action: 'create_category', message: `Created category "${args.name}"`, id, name: args.name, color: args.color || '#6366F1' };
+    return { success: true, action: 'create_category', message: `Created category "${args.name}"`, id, name: args.name, type: args.type || 'expense', color: args.color || '#6366F1', icon: args.icon || 'circle' };
+  }
+
+  if (name === 'update_category') {
+    const cat = db.select().from(categories)
+      .where(and(eq(categories.userId, userId), sql`LOWER(${categories.name}) = LOWER(${args.name})`))
+      .get();
+    if (!cat) return { error: `Category "${args.name}" not found` };
+
+    const updates: Record<string, any> = {};
+    if (args.newName && String(args.newName).trim()) updates.name = String(args.newName).trim();
+    if (args.type) updates.type = args.type;
+    if (args.color) updates.color = args.color;
+    if (args.icon) updates.icon = args.icon;
+    if (Object.keys(updates).length === 0) return { error: 'No changes provided for category' };
+
+    db.update(categories).set(updates).where(eq(categories.id, cat.id)).run();
+    const updated = db.select().from(categories).where(eq(categories.id, cat.id)).get()!;
+    return { success: true, action: 'update_category', message: `Updated category "${cat.name}"`, id: updated.id, name: updated.name, type: updated.type, color: updated.color, icon: updated.icon };
+  }
+
+  if (name === 'delete_category') {
+    const cat = db.select().from(categories)
+      .where(and(eq(categories.userId, userId), sql`LOWER(${categories.name}) = LOWER(${args.name})`))
+      .get();
+    if (!cat) return { error: `Category "${args.name}" not found` };
+
+    db.delete(categories).where(eq(categories.id, cat.id)).run();
+    return { success: true, action: 'delete_category', message: `Deleted category "${cat.name}"` };
   }
 
   if (name === 'generate_tax_report') {
@@ -1016,7 +1080,7 @@ const aiRoutes: FastifyPluginAsync = async (fastify) => {
     }
 
     const userCurrency = await getUserCurrency(request.userId);
-    const systemPrompt = getSystemPrompt(userCurrency);
+    const systemPrompt = getSystemPrompt(userCurrency, todayString(userSettings.timezone), userSettings.timezone || 'UTC');
 
     const openai = new OpenAI({
       apiKey: userSettings.aiApiKey,
@@ -1049,7 +1113,7 @@ const aiRoutes: FastifyPluginAsync = async (fastify) => {
     let finalAssistantMessage = '';
     const executedTools: Array<{ cardId: string; name: string; args: any; result: any }> = [];
 
-    while (iterations < 5) {
+    while (iterations < 20) {
       iterations++;
       const completion = await openai.chat.completions.create({
         model: userSettings.aiModel,
@@ -1092,6 +1156,16 @@ const aiRoutes: FastifyPluginAsync = async (fastify) => {
       }
     }
 
+    if (!finalAssistantMessage && executedTools.length > 0) {
+      const synthesis = await openai.chat.completions.create({
+        model: userSettings.aiModel,
+        messages: llmMessages,
+        tool_choice: 'none',
+        temperature: 0.5,
+        max_tokens: 1200,
+      });
+      finalAssistantMessage = synthesis.choices[0]?.message?.content ?? '';
+    }
     if (!finalAssistantMessage) {
       finalAssistantMessage = 'I analyzed your query and performed the requested actions.';
     }
@@ -1143,93 +1217,129 @@ const aiRoutes: FastifyPluginAsync = async (fastify) => {
     }
 
     const userCurrency = await getUserCurrency(request.userId);
-    const systemPrompt = getSystemPrompt(userCurrency);
+    const systemPrompt = getSystemPrompt(userCurrency, todayString(userSettings.timezone), userSettings.timezone || 'UTC');
 
     reply.raw.setHeader('Content-Type', 'text/event-stream');
     reply.raw.setHeader('Cache-Control', 'no-cache');
     reply.raw.setHeader('Connection', 'keep-alive');
     reply.raw.setHeader('X-Accel-Buffering', 'no');
+    // Take full control of the reply so Fastify never tries to send a second
+    // response after headers/SSE data have already been flushed.
+    reply.hijack();
 
-    const sendSSE = (event: string, data: any) => {
-      reply.raw.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    let streamClosed = false;
+    const closeStream = () => {
+      if (streamClosed) return;
+      streamClosed = true;
+      try {
+        if (!reply.raw.destroyed && !reply.raw.writableEnded) reply.raw.end();
+      } catch {}
     };
 
-    const openai = new OpenAI({
-      apiKey: userSettings.aiApiKey,
-      baseURL: userSettings.aiEndpoint,
-    });
+    const sendSSE = (event: string, data: any) => {
+      if (streamClosed || reply.raw.destroyed || reply.raw.writableEnded) return;
+      try {
+        reply.raw.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+      } catch {}
+    };
 
-    let conversation = body.data.conversationId
-      ? db.select().from(aiConversations)
-          .where(and(eq(aiConversations.id, body.data.conversationId), eq(aiConversations.userId, request.userId)))
-          .get()
-      : null;
-
-    const rawHistory: Array<{ role: 'user' | 'assistant'; content: string; toolCalls?: any }> = conversation
-      ? JSON.parse(conversation.messages as string)
-      : [];
-
-    const messages = [...rawHistory, { role: 'user' as const, content: body.data.message }];
-
-    const sanitizedHistory: OpenAI.ChatCompletionMessageParam[] = messages.map(m => {
-      if (m.role === 'user') return { role: 'user', content: m.content };
-      return { role: 'assistant', content: m.content || '' };
-    });
-
-    const llmMessages: OpenAI.ChatCompletionMessageParam[] = [
-      { role: 'system', content: systemPrompt },
-      ...sanitizedHistory,
-    ];
-
-    let iterations = 0;
-    let finalAssistantMessage = '';
-    const executedTools: Array<{ cardId: string; name: string; args: any; result: any }> = [];
-
-    while (iterations < 5) {
-      iterations++;
-
-      const completion = await openai.chat.completions.create({
-        model: userSettings.aiModel,
-        messages: llmMessages,
-        tools: AI_TOOLS,
-        tool_choice: 'auto',
-        temperature: 0.5,
-        max_tokens: 1200,
+    try {
+      const openai = new OpenAI({
+        apiKey: userSettings.aiApiKey,
+        baseURL: userSettings.aiEndpoint,
       });
 
-      const responseMessage = completion.choices[0]?.message;
-      if (!responseMessage) break;
+      let conversation = body.data.conversationId
+        ? db.select().from(aiConversations)
+            .where(and(eq(aiConversations.id, body.data.conversationId), eq(aiConversations.userId, request.userId)))
+            .get()
+        : null;
 
-      llmMessages.push(responseMessage);
+      const rawHistory: Array<{ role: 'user' | 'assistant'; content: string; toolCalls?: any }> = conversation
+        ? JSON.parse(conversation.messages as string)
+        : [];
 
-      if (responseMessage.tool_calls && responseMessage.tool_calls.length > 0) {
-        for (const toolCall of responseMessage.tool_calls) {
-          const fnName = toolCall.function.name;
-          let fnArgs = {};
-          try { fnArgs = JSON.parse(toolCall.function.arguments); } catch {}
+      const messages = [...rawHistory, { role: 'user' as const, content: body.data.message }];
 
-          const cardId = `card_${fnName}_${generateId().slice(0, 6)}`;
+      const sanitizedHistory: OpenAI.ChatCompletionMessageParam[] = messages.map(m => {
+        if (m.role === 'user') return { role: 'user', content: m.content };
+        return { role: 'assistant', content: m.content || '' };
+      });
 
-          sendSSE('tool_start', { cardId, name: fnName, args: fnArgs });
+      const llmMessages: OpenAI.ChatCompletionMessageParam[] = [
+        { role: 'system', content: systemPrompt },
+        ...sanitizedHistory,
+      ];
 
-          const rawResult = await executeTool(request.userId, fnName, fnArgs);
-          const item = { cardId, name: fnName, args: fnArgs, result: rawResult };
-          executedTools.push(item);
+      let iterations = 0;
+      let finalAssistantMessage = '';
+      const executedTools: Array<{ cardId: string; name: string; args: any; result: any }> = [];
 
-          sendSSE('tool_done', item);
+      while (iterations < 20) {
+        iterations++;
 
-          const toolResponsePayload = Array.isArray(rawResult)
-            ? { cardId, items: rawResult }
-            : (typeof rawResult === 'object' && rawResult !== null ? { cardId, ...rawResult } : { cardId, result: rawResult });
+        const completion = await openai.chat.completions.create({
+          model: userSettings.aiModel,
+          messages: llmMessages,
+          tools: AI_TOOLS,
+          tool_choice: 'auto',
+          temperature: 0.5,
+          max_tokens: 1200,
+        });
 
-          llmMessages.push({
-            role: 'tool',
-            tool_call_id: toolCall.id,
-            content: JSON.stringify(toolResponsePayload),
-          });
+        const responseMessage = completion.choices[0]?.message;
+        if (!responseMessage) break;
+
+        llmMessages.push(responseMessage);
+
+        if (responseMessage.tool_calls && responseMessage.tool_calls.length > 0) {
+          for (const toolCall of responseMessage.tool_calls) {
+            const fnName = toolCall.function.name;
+            let fnArgs = {};
+            try { fnArgs = JSON.parse(toolCall.function.arguments); } catch {}
+
+            const cardId = `card_${fnName}_${generateId().slice(0, 6)}`;
+
+            sendSSE('tool_start', { cardId, name: fnName, args: fnArgs });
+
+            const rawResult = await executeTool(request.userId, fnName, fnArgs);
+            const item = { cardId, name: fnName, args: fnArgs, result: rawResult };
+            executedTools.push(item);
+
+            sendSSE('tool_done', item);
+
+            const toolResponsePayload = Array.isArray(rawResult)
+              ? { cardId, items: rawResult }
+              : (typeof rawResult === 'object' && rawResult !== null ? { cardId, ...rawResult } : { cardId, result: rawResult });
+
+            llmMessages.push({
+              role: 'tool',
+              tool_call_id: toolCall.id,
+              content: JSON.stringify(toolResponsePayload),
+            });
+          }
+        } else {
+          finalAssistantMessage = responseMessage.content ?? '';
+
+          const chunkSize = 8;
+          for (let i = 0; i < finalAssistantMessage.length; i += chunkSize) {
+            const delta = finalAssistantMessage.slice(i, i + chunkSize);
+            sendSSE('token', { delta });
+            await new Promise(r => setTimeout(r, 12));
+          }
+          break;
         }
-      } else {
-        finalAssistantMessage = responseMessage.content ?? '';
+      }
+
+      if (!finalAssistantMessage && executedTools.length > 0) {
+        const synthesis = await openai.chat.completions.create({
+          model: userSettings.aiModel,
+          messages: llmMessages,
+          tool_choice: 'none',
+          temperature: 0.5,
+          max_tokens: 1200,
+        });
+        finalAssistantMessage = synthesis.choices[0]?.message?.content ?? '';
 
         const chunkSize = 8;
         for (let i = 0; i < finalAssistantMessage.length; i += chunkSize) {
@@ -1237,46 +1347,47 @@ const aiRoutes: FastifyPluginAsync = async (fastify) => {
           sendSSE('token', { delta });
           await new Promise(r => setTimeout(r, 12));
         }
-        break;
       }
+      if (!finalAssistantMessage) {
+        finalAssistantMessage = 'I analyzed your query and performed the requested actions.';
+      }
+
+      const assistantRecord: { role: 'assistant'; content: string; toolCalls?: typeof executedTools } = {
+        role: 'assistant',
+        content: finalAssistantMessage,
+      };
+      if (executedTools.length > 0) assistantRecord.toolCalls = executedTools;
+
+      messages.push(assistantRecord as any);
+
+      const ts = now();
+      if (!conversation) {
+        const convId = generateId();
+        const title = body.data.message.slice(0, 60) + (body.data.message.length > 60 ? '...' : '');
+        db.insert(aiConversations).values({
+          id: convId,
+          userId: request.userId,
+          title,
+          messages: JSON.stringify(messages),
+          createdAt: ts,
+          updatedAt: ts,
+        }).run();
+        conversation = db.select().from(aiConversations).where(eq(aiConversations.id, convId)).get()!;
+      } else {
+        db.update(aiConversations).set({ messages: JSON.stringify(messages), updatedAt: ts }).where(eq(aiConversations.id, conversation.id)).run();
+      }
+
+      sendSSE('done', {
+        conversationId: conversation.id,
+        message: finalAssistantMessage,
+        toolCalls: executedTools.length > 0 ? executedTools : undefined,
+      });
+    } catch (err) {
+      request.log.error({ err }, 'chat-stream failed');
+      sendSSE('error', { message: err instanceof Error ? err.message : String(err) });
+    } finally {
+      closeStream();
     }
-
-    if (!finalAssistantMessage) {
-      finalAssistantMessage = 'I analyzed your query and performed the requested actions.';
-    }
-
-    const assistantRecord: { role: 'assistant'; content: string; toolCalls?: typeof executedTools } = {
-      role: 'assistant',
-      content: finalAssistantMessage,
-    };
-    if (executedTools.length > 0) assistantRecord.toolCalls = executedTools;
-
-    messages.push(assistantRecord as any);
-
-    const ts = now();
-    if (!conversation) {
-      const convId = generateId();
-      const title = body.data.message.slice(0, 60) + (body.data.message.length > 60 ? '...' : '');
-      db.insert(aiConversations).values({
-        id: convId,
-        userId: request.userId,
-        title,
-        messages: JSON.stringify(messages),
-        createdAt: ts,
-        updatedAt: ts,
-      }).run();
-      conversation = db.select().from(aiConversations).where(eq(aiConversations.id, convId)).get()!;
-    } else {
-      db.update(aiConversations).set({ messages: JSON.stringify(messages), updatedAt: ts }).where(eq(aiConversations.id, conversation.id)).run();
-    }
-
-    sendSSE('done', {
-      conversationId: conversation.id,
-      message: finalAssistantMessage,
-      toolCalls: executedTools.length > 0 ? executedTools : undefined,
-    });
-
-    reply.raw.end();
   });
 
   // GET /api/ai/conversations

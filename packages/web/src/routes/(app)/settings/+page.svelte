@@ -3,18 +3,18 @@
   import { page } from '$app/stores';
   import { goto, invalidateAll } from '$app/navigation';
   import { api } from '$lib/api/client';
-  import type { Settings, ApiKey, Webhook, ApiKeyCreated, User, PaymentMethod } from '$lib/api/client';
-  import { auth, toasts, settings as settingsStore, autoConvert, activeTargetCurrency, exchangeRates } from '$lib/stores';
+  import type { Settings, ApiKey, Webhook, ApiKeyCreated, User, PaymentMethod, ParseImportResponse } from '$lib/api/client';
+  import { auth, toasts, settings as settingsStore, autoConvert, activeTargetCurrency, exchangeRates, formatCurrency } from '$lib/stores';
   import Modal from '$lib/components/ui/Modal.svelte';
   import ConfirmModal from '$lib/components/ui/ConfirmModal.svelte';
   import LoadingSpinner from '$lib/components/ui/LoadingSpinner.svelte';
 
   import PaymentMethodModal from '$lib/components/ui/PaymentMethodModal.svelte';
 
-  let activeTab = $state<'profile' | 'security' | 'preferences' | 'payment-methods' | 'ai' | 'apikeys' | 'webhooks' | 'export' | 'users'>('profile');
+  let activeTab = $state<'profile' | 'security' | 'preferences' | 'payment-methods' | 'ai' | 'apikeys' | 'webhooks' | 'export' | 'import' | 'users'>('profile');
   $effect(() => {
     const tab = $page.url.searchParams.get('tab') as string | null;
-    const valid = ['profile', 'security', 'preferences', 'payment-methods', 'ai', 'apikeys', 'webhooks', 'export', 'users'];
+    const valid = ['profile', 'security', 'preferences', 'payment-methods', 'ai', 'apikeys', 'webhooks', 'export', 'import', 'users'];
     if (tab && valid.includes(tab)) activeTab = tab as typeof activeTab;
   });
   let initialLoading = $state(false);
@@ -71,6 +71,113 @@
     } catch (err: unknown) {
       toasts.error('Export failed', err instanceof Error ? err.message : '');
     } finally { exportingJson = false; }
+  }
+
+  // Import
+  interface CommitResult {
+    imported: number;
+    skipped: number;
+    invalid: number;
+    totals: { income: number; expense: number };
+  }
+
+  let importMode = $state<'file' | 'paste'>('file');
+  let importFileName = $state('');
+  let importContent = $state('');
+  let importFormat = $state<'json' | 'csv'>('csv');
+  let importingParsing = $state(false);
+  let importParsed: ParseImportResponse | null = $state(null);
+  let importParseError = $state('');
+  let importDragOver = $state(false);
+  let importPaymentMethodId = $state('');
+  let importSkipDuplicates = $state(true);
+  let importDefaultTag = $state('');
+  let importCommitting = $state(false);
+  let importCommitResult: CommitResult | null = $state(null);
+
+  function detectImportFormat(name: string): 'json' | 'csv' {
+    const lower = (name || '').toLowerCase();
+    if (lower.endsWith('.json')) return 'json';
+    if (lower.endsWith('.csv')) return 'csv';
+    const t = importContent.trimStart();
+    if (t.startsWith('{') || t.startsWith('[')) return 'json';
+    return 'csv';
+  }
+
+  function setImportFile(file: File) {
+    importFileName = file.name;
+    return file.text().then((text) => {
+      importContent = text;
+      importFormat = detectImportFormat(file.name);
+    });
+  }
+
+  function onImportDrop(e: DragEvent) {
+    importDragOver = false;
+    const file = e.dataTransfer?.files?.[0];
+    if (file) {
+      setImportFile(file)
+        .then(runImportParse)
+        .catch((err) => toasts.error('Could not read file', String(err)));
+    }
+  }
+
+  async function handleImportFile(e: Event) {
+    const input = e.target as HTMLInputElement;
+    const file = input.files?.[0];
+    if (!file) return;
+    await setImportFile(file);
+    await runImportParse();
+  }
+
+  async function runImportParse() {
+    if (!importContent.trim()) {
+      toasts.warning('No data to parse');
+      return;
+    }
+    importingParsing = true;
+    importParseError = '';
+    importParsed = null;
+    importCommitResult = null;
+    try {
+      importParsed = await api.imports.parse({ format: importFormat, content: importContent });
+      if (importParsed && importParsed.total === 0 && importParsed.invalid === 0) {
+        toasts.info('No transactions found in input');
+      }
+    } catch (e) {
+      importParseError = e instanceof Error ? e.message : String(e);
+    } finally {
+      importingParsing = false;
+    }
+  }
+
+  async function runImportCommit() {
+    if (!importParsed || importParsed.transactions.length === 0) return;
+    importCommitting = true;
+    try {
+      const transactions = importParsed.transactions.map(({ duplicate: _d, ...tx }) => tx);
+      importCommitResult = await api.imports.commit({
+        transactions,
+        options: {
+          skipDuplicates: importSkipDuplicates,
+          paymentMethodId: importPaymentMethodId || null,
+          defaultTag: importDefaultTag.trim() || undefined,
+        },
+      });
+      toasts.success(`Imported ${importCommitResult.imported} transactions`);
+    } catch (e) {
+      toasts.error('Import failed', e instanceof Error ? e.message : String(e));
+    } finally {
+      importCommitting = false;
+    }
+  }
+
+  function resetImport() {
+    importParsed = null;
+    importCommitResult = null;
+    importParseError = '';
+    importContent = '';
+    importFileName = '';
   }
 
   // Profile form
@@ -521,6 +628,10 @@
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" /></svg>
         Export
       </button>
+      <button type="button" class="settings-nav-item" class:active={activeTab === 'import'} onclick={() => activeTab = 'import'}>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="17 8 12 3 7 8" /><line x1="12" y1="3" x2="12" y2="15" /></svg>
+        Import
+      </button>
       {#if $auth.user?.role === 'admin'}
         <button type="button" class="settings-nav-item" class:active={activeTab === 'users'} onclick={() => activeTab = 'users'}>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" /></svg>
@@ -903,6 +1014,223 @@
             </div>
           </div>
         </div>
+      <!-- Panel: Import -->
+        <div style:display={activeTab === 'import' ? 'block' : 'none'}>
+          <h3>Import Transactions</h3>
+          <p class="text-sm text-muted" style="margin-bottom:20px;">
+            Upload a standardized JSON or CSV file (e.g. the TNG eWallet exporter output). Duplicates are detected automatically.
+          </p>
+
+          {#if !importParsed && !importCommitResult}
+            <div class="import-card">
+              <div class="mode-switch">
+                <button class="btn {importMode === 'file' ? 'btn-primary' : 'btn-ghost'}" onclick={() => (importMode = 'file')}>
+                  Upload file
+                </button>
+                <button class="btn {importMode === 'paste' ? 'btn-primary' : 'btn-ghost'}" onclick={() => (importMode = 'paste')}>
+                  Paste JSON/CSV
+                </button>
+              </div>
+
+              {#if importMode === 'file'}
+                <label
+                  class="dropzone"
+                  class:dragover={importDragOver}
+                  ondragover={(e) => {
+                    e.preventDefault();
+                    importDragOver = true;
+                  }}
+                  ondragleave={() => (importDragOver = false)}
+                  ondrop={(e) => {
+                    e.preventDefault();
+                    onImportDrop(e);
+                  }}
+                >
+                  <input
+                    type="file"
+                    accept=".json,.csv,application/json,text/csv,text/plain"
+                    onchange={handleImportFile}
+                    class="file-input"
+                  />
+                  <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" style="opacity:0.7">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                    <polyline points="17 8 12 3 7 8" />
+                    <line x1="12" y1="3" x2="12" y2="15" />
+                  </svg>
+                  <div class="dropzone-title">{importFileName || 'Choose a file or drag it here'}</div>
+                  <div class="dropzone-hint">Supports .json and .csv in the standardized import format</div>
+                </label>
+              {:else}
+                <textarea
+                  class="form-input paste-area"
+                  placeholder="Paste JSON (an array, or an object with a transactions array) or CSV with date,type,amount,currency,description headers"
+                  bind:value={importContent}
+                ></textarea>
+                <button class="btn btn-primary" onclick={runImportParse} disabled={!importContent.trim() || importingParsing}>
+                  {importingParsing ? 'Parsing...' : 'Parse'}
+                </button>
+              {/if}
+
+              {#if importingParsing}
+                <div class="parsing-state">
+                  <LoadingSpinner />
+                  <span>Parsing file...</span>
+                </div>
+              {/if}
+
+              {#if importParseError}
+                <div class="error-card">
+                  <div class="form-label">Failed to parse</div>
+                  <p class="text-expense">{importParseError}</p>
+                </div>
+              {/if}
+            </div>
+          {:else if importCommitResult}
+            <div class="import-card">
+              <h2>Import complete</h2>
+              <div class="stat-grid">
+                <div class="stat-card">
+                  <div class="stat-label">Imported</div>
+                  <div class="stat-value">{importCommitResult.imported}</div>
+                </div>
+                <div class="stat-card">
+                  <div class="stat-label">Skipped (duplicates)</div>
+                  <div class="stat-value">{importCommitResult.skipped}</div>
+                </div>
+                <div class="stat-card">
+                  <div class="stat-label">Invalid</div>
+                  <div class="stat-value">{importCommitResult.invalid}</div>
+                </div>
+                <div class="stat-card">
+                  <div class="stat-label">Income</div>
+                  <div class="stat-value text-income">{formatCurrency(importCommitResult.totals.income, importParsed?.currency)}</div>
+                </div>
+                <div class="stat-card">
+                  <div class="stat-label">Expenses</div>
+                  <div class="stat-value text-expense">{formatCurrency(importCommitResult.totals.expense, importParsed?.currency)}</div>
+                </div>
+              </div>
+              <div class="page-actions">
+                <button class="btn btn-secondary" onclick={resetImport}>Import another file</button>
+                <button class="btn btn-primary" onclick={() => goto('/transactions')}>View transactions</button>
+              </div>
+            </div>
+          {:else if importParsed}
+            <div class="import-card">
+              <div class="summary-row">
+                <h2>Preview</h2>
+                {#if importFileName}
+                  <span class="badge badge-info font-mono">{importFileName}</span>
+                {/if}
+              </div>
+
+              <div class="stat-grid">
+                <div class="stat-card">
+                  <div class="stat-label">Transactions</div>
+                  <div class="stat-value">{importParsed.total}</div>
+                </div>
+                <div class="stat-card">
+                  <div class="stat-label">Duplicates</div>
+                  <div class="stat-value text-warning">{importParsed.duplicates}</div>
+                </div>
+                <div class="stat-card">
+                  <div class="stat-label">Invalid rows</div>
+                  <div class="stat-value text-expense">{importParsed.invalid}</div>
+                </div>
+                <div class="stat-card">
+                  <div class="stat-label">Income</div>
+                  <div class="stat-value text-income">{formatCurrency(importParsed.totals.income, importParsed.currency)}</div>
+                </div>
+                <div class="stat-card">
+                  <div class="stat-label">Expenses</div>
+                  <div class="stat-value text-expense">{formatCurrency(importParsed.totals.expense, importParsed.currency)}</div>
+                </div>
+              </div>
+
+              <div class="options-row">
+                <div class="form-group">
+                  <label class="form-label" for="import-pm">Default payment method</label>
+                  <select id="import-pm" class="form-input" bind:value={importPaymentMethodId}>
+                    <option value="">None</option>
+                    {#each paymentMethodsList as pm}
+                      <option value={pm.id}>{pm.name}</option>
+                    {/each}
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="import-tag">Default tag</label>
+                  <input id="import-tag" class="form-input" placeholder="e.g. tng-ewallet" bind:value={importDefaultTag} />
+                </div>
+                <div class="form-group toggle-group">
+                  <label class="checkbox-label">
+                    <input type="checkbox" bind:checked={importSkipDuplicates} />
+                    Skip duplicates
+                  </label>
+                  <p class="text-xs text-muted">Re-run an import safely; existing transactions are matched by reference.</p>
+                </div>
+              </div>
+
+              <div class="preview-scroll">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Date</th>
+                      <th>Type</th>
+                      <th>Amount</th>
+                      <th>Description</th>
+                      <th>Reference</th>
+                      <th></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {#each importParsed.transactions.slice(0, 25) as tx}
+                      <tr>
+                        <td class="font-mono text-xs">{tx.date}</td>
+                        <td>
+                          <span class="badge {tx.type === 'income' ? 'badge-income' : 'badge-expense'}">{tx.type}</span>
+                        </td>
+                        <td>{formatCurrency(tx.amount, tx.currency)}</td>
+                        <td class="truncate-cell" title={tx.description}>{tx.description}</td>
+                        <td class="font-mono text-xs">{tx.reference ?? '-'}</td>
+                        <td>
+                          {#if tx.duplicate}
+                            <span class="badge badge-warning">dup</span>
+                          {/if}
+                        </td>
+                      </tr>
+                    {/each}
+                  </tbody>
+                </table>
+                {#if importParsed.total > 25}
+                  <p class="text-xs text-muted">Showing first 25 of {importParsed.total} transactions</p>
+                {/if}
+              </div>
+
+              {#if importParsed.errors.length > 0}
+                <div class="error-list">
+                  <h4>Rows that could not be imported</h4>
+                  <ul>
+                    {#each importParsed.errors.slice(0, 20) as err}
+                      <li class="text-xs">#{err.index + 1}: {err.message}</li>
+                    {/each}
+                  </ul>
+                </div>
+              {/if}
+
+              <div class="page-actions">
+                <button class="btn btn-secondary" onclick={resetImport}>Cancel</button>
+                <button
+                  class="btn btn-primary"
+                  onclick={runImportCommit}
+                  disabled={importCommitting || importParsed.transactions.length === 0}
+                >
+                  {importCommitting ? 'Importing...' : `Import ${importParsed.transactions.length} transaction${importParsed.transactions.length === 1 ? '' : 's'}`}
+                </button>
+              </div>
+            </div>
+          {/if}
+        </div>
+
       <!-- Panel 8: Users (admin only) -->
         <div style:display={activeTab === 'users' ? 'block' : 'none'}>
           <div class="users-header-row">
@@ -1266,6 +1594,170 @@
 />
 
 <style>
+  .import-card {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  .import-card .mode-switch {
+    display: flex;
+    gap: 8px;
+  }
+
+  .import-card .file-input {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    cursor: pointer;
+  }
+
+  .import-card .dropzone {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 40px 20px;
+    border: 1.5px dashed var(--color-border-strong);
+    border-radius: var(--radius-lg);
+    color: var(--color-text-muted);
+    cursor: pointer;
+    transition: all var(--transition);
+    text-align: center;
+  }
+
+  .import-card .dropzone:hover,
+  .import-card .dropzone.dragover {
+    border-color: var(--color-accent);
+    background: var(--color-accent-subtle);
+    color: var(--color-accent);
+  }
+
+  .import-card .dropzone-title {
+    font-weight: 600;
+    color: var(--color-text-secondary);
+  }
+
+  .import-card .dropzone-hint {
+    font-size: 0.786rem;
+  }
+
+  .import-card .paste-area {
+    min-height: 160px;
+    font-family: var(--font-mono);
+    font-size: 0.812rem;
+    resize: vertical;
+  }
+
+  .import-card .parsing-state {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    color: var(--color-text-muted);
+    font-size: 0.886rem;
+  }
+
+  .import-card .error-card {
+    border: 1px solid var(--color-expense);
+    border-radius: var(--radius);
+    padding: 12px 14px;
+  }
+
+  .import-card .summary-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .import-card .stat-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+    gap: 10px;
+  }
+
+  .import-card .options-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px;
+    align-items: flex-end;
+  }
+
+  .import-card .options-row .form-group {
+    min-width: 140px;
+    flex: 1;
+  }
+
+  .import-card .toggle-group {
+    flex: 1;
+    padding-bottom: 2px;
+  }
+
+  .import-card .checkbox-label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+
+  .import-card .preview-scroll {
+    overflow-x: auto;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+  }
+
+  .import-card .data-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.812rem;
+  }
+
+  .import-card .data-table th {
+    text-align: left;
+    padding: 10px 12px;
+    font-weight: 600;
+    color: var(--color-text-muted);
+    border-bottom: 1px solid var(--color-border);
+    white-space: nowrap;
+    background: var(--color-bg-elevated);
+  }
+
+  .import-card .data-table td {
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--color-border);
+    color: var(--color-text-secondary);
+  }
+
+  .import-card .data-table tr:last-child td {
+    border-bottom: none;
+  }
+
+  .import-card .truncate-cell {
+    max-width: 280px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .import-card .error-list {
+    background: var(--color-expense-subtle);
+    border: 1px solid var(--color-expense);
+    border-radius: var(--radius);
+    padding: 12px 14px;
+    color: var(--color-expense);
+  }
+
+  .import-card .error-list ul {
+    margin: 6px 0 0;
+    padding-left: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+
   .settings-layout {
     display: flex;
     gap: 24px;

@@ -168,6 +168,10 @@ export function runMigrations() {
   if (!txCols.includes('payment_method_id')) {
     sqlite.exec(`ALTER TABLE transactions ADD COLUMN payment_method_id TEXT REFERENCES payment_methods(id) ON DELETE SET NULL`);
   }
+  if (!txCols.includes('import_ref')) {
+    sqlite.exec(`ALTER TABLE transactions ADD COLUMN import_ref TEXT`);
+  }
+  sqlite.exec(`CREATE INDEX IF NOT EXISTS idx_transactions_import_ref ON transactions(user_id, import_ref)`);
 
   const billCols = (sqlite.prepare('PRAGMA table_info(recurring_bills)').all() as Array<{ name: string }>).map((c) => c.name);
   if (!billCols.includes('payment_method_id')) {

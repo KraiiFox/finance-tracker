@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { page } from '$app/stores';
   import { api } from '$lib/api/client';
   import type { Transaction, Category, PaginatedResponse, PaymentMethod } from '$lib/api/client';
@@ -80,22 +80,34 @@
     }
   }
 
+  let lastFilterTagKey = '';
   $effect(() => {
-    // Watch filterTags array changes to reload transactions
-    filterTags;
-    currentPage = 1;
-    load();
+    // Reload only when the tag filter content actually changes. load() reads
+    // search and the other filters too, so wrap it in untrack() to keep those
+    // from re-triggering this effect on every keystroke.
+    const key = filterTags.join('\u0000');
+    if (key === lastFilterTagKey) return;
+    lastFilterTagKey = key;
+    untrack(() => {
+      currentPage = 1;
+      load();
+    });
   });
 
   // React to URL search param changes (e.g. from the command palette's
-  // "search transactions" results, which navigate to /transactions?search=...)
+  // "search transactions" results, which navigate to /transactions?search=...).
+  // Compare against a snapshot instead of `search` so that typing in the search
+  // box does not immediately clear itself (the URL stays empty while typing).
+  let lastUrlSearch = $page.url.searchParams.get('search') ?? '';
   $effect(() => {
     const urlSearch = $page.url.searchParams.get('search') ?? '';
-    if (urlSearch !== search) {
+    if (urlSearch === lastUrlSearch) return;
+    lastUrlSearch = urlSearch;
+    untrack(() => {
       search = urlSearch;
       currentPage = 1;
       load();
-    }
+    });
   });
 
   onMount(async () => {

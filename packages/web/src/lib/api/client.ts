@@ -269,7 +269,7 @@ export const api = {
     test: (id: string) => request<{ success: boolean }>('POST', `/webhooks/${id}/test`),
   },
 
-  // Export
+// Export
   export: {
     csv: (params?: { from?: string; to?: string }) => {
       const url = `/api/export/csv${params ? `?${new URLSearchParams(params as Record<string, string>)}` : ''}`;
@@ -299,7 +299,28 @@ export const api = {
         });
     },
   },
-};
+
+  // Import
+  imports: {
+    parse: (data: { format: 'json' | 'csv'; content: string; currency?: string }) =>
+      request<ParseImportResponse>('POST', '/import/parse', data),
+    commit: (data: { transactions: ImportRow[]; options?: ImportOptions }) =>
+      request<ImportCommitResponse>('POST', '/import/commit', data),
+  },
+    json: (params?: { from?: string; to?: string }) => {
+      const url = `/api/export/json${params ? `?${new URLSearchParams(params as Record<string, string>)}` : ''}`;
+      return fetch(url, { headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {} })
+        .then(r => r.blob())
+        .then(blob => {
+          const url2 = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url2;
+          a.download = 'transactions.json';
+          a.click();
+          URL.revokeObjectURL(url2);
+        });
+    },
+  };
 
 // Types
 export interface User {
@@ -464,28 +485,31 @@ export interface BudgetInput {
 
 export interface AnalyticsSummary {
   period: string;
-  income: number;
-  expenses: number;
+  dateRange?: { start: string; end: string };
+  totalIncome: number;
+  totalExpenses: number;
   netSavings: number;
   savingsRate: number;
   transactionCount: number;
+  upcomingBillsCount?: number;
+  upcomingBillsTotal?: number;
   currency: string;
 }
 
 export interface CategorySpending {
   categoryId: string | null;
   categoryName: string | null;
+  categoryIcon?: string | null;
+  categoryColor?: string | null;
   total: number;
   count: number;
   percentage: number;
 }
 
 export interface SpendingByCategoryResponse {
-  period: string;
-  type: string;
-  grandTotal: number;
+  data: CategorySpending[];
+  total: number;
   currency: string;
-  categories: CategorySpending[];
 }
 
 export interface PaymentMethodSpending {
@@ -518,10 +542,10 @@ export interface TrendData {
 }
 
 export interface Insight {
-  id: string;
-  type: 'warning' | 'info' | 'success';
+  type: 'warning' | 'positive' | 'info';
   title: string;
-  description: string;
+  message: string;
+  value?: number;
 }
 
 export interface SankeyNode {
@@ -640,4 +664,42 @@ export interface WebhookInput {
   events: string[];
   secret?: string;
   isActive?: boolean;
+}
+
+export interface ImportRow {
+  date: string;
+  type: 'income' | 'expense';
+  amount: number;
+  currency: string;
+  description: string;
+  reference?: string | null;
+  status?: string | null;
+  notes?: string | null;
+  tags?: string[];
+  walletBalance?: number | null;
+}
+
+export interface ParseImportResponse {
+  format: 'json' | 'csv';
+  source: string | null;
+  currency: string;
+  total: number;
+  invalid: number;
+  duplicates: number;
+  totals: { income: number; expense: number };
+  transactions: Array<ImportRow & { duplicate: boolean }>;
+  errors: Array<{ index: number; message: string }>;
+}
+
+export interface ImportOptions {
+  skipDuplicates?: boolean;
+  paymentMethodId?: string | null;
+  defaultTag?: string;
+}
+
+export interface ImportCommitResponse {
+  imported: number;
+  skipped: number;
+  invalid: number;
+  totals: { income: number; expense: number };
 }

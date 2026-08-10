@@ -6,3 +6,5 @@
 Screen Shot 2026-08-07 at 15.06.39.png
 **/data/**
 **/.env
+packages/api/scripts/parse-tng.mjs
+test.json

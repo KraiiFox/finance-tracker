@@ -64,6 +64,7 @@ export const transactions = sqliteTable('transactions', {
   currency: text('currency').notNull().default('USD'),
   description: text('description').notNull(),
   notes: text('notes'),
+  importRef: text('import_ref'),
   date: text('date').notNull(),
   tags: text('tags').notNull().default('[]'), // JSON array
   createdAt: text('created_at').notNull(),

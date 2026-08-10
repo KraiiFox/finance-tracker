@@ -12,6 +12,8 @@
   let messages = $state<Array<{ role: 'user' | 'assistant'; content: string; toolCalls?: any[] }>>([]);
   let inputMessage = $state('');
   let sending = $state(false);
+  let streamError = $state('');
+  let streamErrorHit = $state(false);
   let loadingConversations = $state(true);
   let notConfigured = $state(false);
   let showMobileHistory = $state(false);
@@ -56,6 +58,8 @@
     if (!msg || sending) return;
 
     inputMessage = '';
+    streamError = '';
+    streamErrorHit = false;
     messages = [
       ...messages,
       { role: 'user', content: msg },
@@ -75,6 +79,9 @@
         } else if (evt.type === 'token') {
           messages[assistantIdx].content += evt.data.delta;
           await scrollToBottom();
+        } else if (evt.type === 'error') {
+          streamError = evt.data?.message ?? 'Stream failed';
+          streamErrorHit = true;
         } else if (evt.type === 'done') {
           if (!activeConvId) {
             activeConvId = evt.data.conversationId;
@@ -97,6 +104,15 @@
         messages = messages.slice(0, -2);
       }
     } finally {
+      if (streamErrorHit) {
+        if (messages[assistantIdx]?.content) {
+          messages[assistantIdx].content += `\n\n⚠ ${streamError}`;
+        } else {
+          messages[assistantIdx].content = `⚠ ${streamError}`;
+        }
+        toasts.error('AI Error', streamError);
+        await scrollToBottom();
+      }
       sending = false;
     }
   }
