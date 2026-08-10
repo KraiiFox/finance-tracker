@@ -5,6 +5,7 @@ import { transactions, categories, paymentMethods, settings } from '../db/schema
 import { eq, and, desc, gte, lte, like, sql } from 'drizzle-orm';
 import { generateId, now } from '../utils/helpers.js';
 import { triggerWebhooks } from '../services/webhooks.js';
+import { evaluateAutomationRules } from '../services/automation.js';
 
 const TransactionSchema = z.object({
   type: z.enum(['income', 'expense']),
@@ -107,7 +108,12 @@ const transactionRoutes: FastifyPluginAsync = async (fastify) => {
 
     const id = generateId();
     const ts = now();
-    const { tags, ...rest } = body.data;
+    const { tags: initialTags, categoryId: initialCatId, description, notes, ...rest } = body.data;
+
+    // Evaluate automation rules for keyword matches
+    const autoRes = evaluateAutomationRules(request.userId, description, notes, initialCatId, initialTags);
+    const finalCatId = autoRes.categoryId || null;
+    const finalTags = autoRes.tags;
 
     const userSetting = db.select({ currency: settings.currency }).from(settings).where(eq(settings.userId, request.userId)).get();
     const defaultCurrency = userSetting?.currency || 'USD';
@@ -116,17 +122,20 @@ const transactionRoutes: FastifyPluginAsync = async (fastify) => {
     db.insert(transactions).values({
       id,
       userId: request.userId,
+      description,
+      notes,
+      categoryId: finalCatId,
       ...rest,
       currency: txCurrency,
-      tags: JSON.stringify(tags),
+      tags: JSON.stringify(finalTags),
       createdAt: ts,
       updatedAt: ts,
     }).run();
 
     const created = db.select().from(transactions).where(eq(transactions.id, id)).get()!;
-    await triggerWebhooks(request.userId, 'transaction.created', { ...created, tags });
+    await triggerWebhooks(request.userId, 'transaction.created', { ...created, tags: finalTags });
 
-    return reply.code(201).send({ ...created, tags });
+    return reply.code(201).send({ ...created, tags: finalTags });
   });
 
   // GET /api/transactions/:id
@@ -170,10 +179,21 @@ const transactionRoutes: FastifyPluginAsync = async (fastify) => {
       .get();
     if (!existing) return reply.code(404).send({ error: 'Not found' });
 
+    const description = body.data.description ?? existing.description;
+    const notes = body.data.notes !== undefined ? body.data.notes : existing.notes;
+    const categoryId = body.data.categoryId !== undefined ? body.data.categoryId : existing.categoryId;
+    let currentTags: string[] = [];
+    try {
+      currentTags = body.data.tags !== undefined ? body.data.tags : JSON.parse(existing.tags as string || '[]');
+    } catch {}
+
+    const autoRes = evaluateAutomationRules(request.userId, description, notes, categoryId, currentTags);
+
     const { tags, ...rest } = body.data;
     db.update(transactions).set({
       ...rest,
-      ...(tags !== undefined ? { tags: JSON.stringify(tags) } : {}),
+      categoryId: autoRes.categoryId || null,
+      tags: JSON.stringify(autoRes.tags),
       updatedAt: now(),
     }).where(eq(transactions.id, id)).run();
 
