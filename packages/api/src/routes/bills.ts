@@ -1,7 +1,7 @@
 import { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { db } from '../db/index.js';
-import { recurringBills, transactions, categories, settings } from '../db/schema.js';
+import { recurringBills, transactions, categories, paymentMethods, settings } from '../db/schema.js';
 import { eq, and, desc } from 'drizzle-orm';
 import { generateId, now, addPeriod } from '../utils/helpers.js';
 import { triggerWebhooks } from '../services/webhooks.js';
@@ -13,6 +13,7 @@ const BillSchema = z.object({
   frequency: z.enum(['daily', 'weekly', 'biweekly', 'monthly', 'quarterly', 'yearly']),
   nextDueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}/),
   categoryId: z.string().optional().nullable(),
+  paymentMethodId: z.string().optional().nullable(),
   notes: z.string().max(2000).optional(),
   isActive: z.boolean().default(true),
   autoLog: z.boolean().default(false),
@@ -36,11 +37,16 @@ const billRoutes: FastifyPluginAsync = async (fastify) => {
       categoryName: categories.name,
       categoryIcon: categories.icon,
       categoryColor: categories.color,
+      paymentMethodId: recurringBills.paymentMethodId,
+      paymentMethodName: paymentMethods.name,
+      paymentMethodIcon: paymentMethods.icon,
+      paymentMethodColor: paymentMethods.color,
       createdAt: recurringBills.createdAt,
       updatedAt: recurringBills.updatedAt,
     })
       .from(recurringBills)
       .leftJoin(categories, eq(recurringBills.categoryId, categories.id))
+      .leftJoin(paymentMethods, eq(recurringBills.paymentMethodId, paymentMethods.id))
       .where(eq(recurringBills.userId, request.userId))
       .orderBy(recurringBills.nextDueDate)
       .all();
@@ -94,8 +100,13 @@ const billRoutes: FastifyPluginAsync = async (fastify) => {
       .get();
     if (!existing) return reply.code(404).send({ error: 'Not found' });
 
-    db.update(recurringBills).set({ ...body.data, updatedAt: now() }).where(eq(recurringBills.id, id)).run();
+    db.update(recurringBills).set({
+      ...body.data,
+      updatedAt: now(),
+    }).where(eq(recurringBills.id, id)).run();
+
     const updated = db.select().from(recurringBills).where(eq(recurringBills.id, id)).get()!;
+    await triggerWebhooks(request.userId, 'bill.updated', updated);
     return reply.send(updated);
   });
 
@@ -106,21 +117,25 @@ const billRoutes: FastifyPluginAsync = async (fastify) => {
       .where(and(eq(recurringBills.id, id), eq(recurringBills.userId, request.userId)))
       .get();
     if (!existing) return reply.code(404).send({ error: 'Not found' });
+
     db.delete(recurringBills).where(eq(recurringBills.id, id)).run();
+    await triggerWebhooks(request.userId, 'bill.deleted', { id });
     return reply.code(204).send();
   });
 
-  // POST /api/bills/:id/mark-paid
-  fastify.post('/:id/mark-paid', async (request, reply) => {
+  // POST /api/bills/:id/pay — Mark bill as paid
+  fastify.post('/:id/pay', async (request, reply) => {
     const { id } = request.params as { id: string };
-    const body = z.object({ date: z.string().optional() }).safeParse(request.body);
-    const payDate = (body.success && body.data.date) ? body.data.date : new Date().toISOString().slice(0, 10);
+    const body = z.object({
+      paidDate: z.string().regex(/^\d{4}-\d{2}-\d{2}/).optional(),
+    }).safeParse(request.body ?? {});
 
     const bill = db.select().from(recurringBills)
       .where(and(eq(recurringBills.id, id), eq(recurringBills.userId, request.userId)))
       .get();
     if (!bill) return reply.code(404).send({ error: 'Not found' });
 
+    const payDate = body.success && body.data.paidDate ? body.data.paidDate : new Date().toISOString().slice(0, 10);
     const nextDue = addPeriod(new Date(bill.nextDueDate), bill.frequency);
 
     db.update(recurringBills).set({
@@ -129,13 +144,13 @@ const billRoutes: FastifyPluginAsync = async (fastify) => {
       updatedAt: now(),
     }).where(eq(recurringBills.id, id)).run();
 
-    // Auto-create transaction
     const txId = generateId();
     const ts = now();
     db.insert(transactions).values({
       id: txId,
       userId: request.userId,
       categoryId: bill.categoryId,
+      paymentMethodId: bill.paymentMethodId,
       type: 'expense',
       amount: bill.amount,
       currency: bill.currency,
@@ -147,9 +162,8 @@ const billRoutes: FastifyPluginAsync = async (fastify) => {
     }).run();
 
     await triggerWebhooks(request.userId, 'bill.paid', { billId: id, transactionId: txId, amount: bill.amount });
-
-    const updated = db.select().from(recurringBills).where(eq(recurringBills.id, id)).get()!;
-    return reply.send({ bill: updated, transactionId: txId });
+    const updatedBill = db.select().from(recurringBills).where(eq(recurringBills.id, id)).get()!;
+    return reply.send({ bill: updatedBill, transactionId: txId });
   });
 };
 

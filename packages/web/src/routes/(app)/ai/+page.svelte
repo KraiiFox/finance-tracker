@@ -129,16 +129,26 @@
     get_monthly_trends: '📈',
     get_financial_summary: '💰',
     generate_tax_report: '📄',
+    get_recurring_bills_status: '🗓️',
     get_bills: '🗓️',
+    get_categories: '🏷️',
+    get_automation_rules: '⚡',
+    get_insights: '💡',
     add_transaction: '✚',
     delete_transaction: '✕',
     update_transaction: '✎',
     add_recurring_bill: '🔁',
+    update_recurring_bill: '✎',
+    delete_recurring_bill: '✕',
     mark_bill_paid: '✓',
     create_budget: '◎',
+    update_budget: '✎',
+    delete_budget: '✕',
     create_category: '⬤',
-    get_categories: '🏷️',
-    get_insights: '💡',
+    update_category: '✎',
+    delete_category: '✕',
+    create_auto_rule: '⚡',
+    delete_auto_rule: '✕',
   };
 
   function toolPillLabel(name: string, result: any): string {
@@ -149,16 +159,26 @@
       case 'get_monthly_trends':       return `fetched monthly trends`;
       case 'get_financial_summary':    return `fetched financial summary`;
       case 'generate_tax_report':      return `generated tax report`;
+      case 'get_recurring_bills_status': return `fetched recurring bills`;
       case 'get_bills':                return `fetched recurring bills`;
+      case 'get_categories':           return `fetched ${Array.isArray(result) ? result.length : 0} categories`;
+      case 'get_automation_rules':     return `fetched automation rules`;
+      case 'get_insights':             return `fetched financial insights`;
       case 'add_transaction':          return result?.success ? `logged transaction` : `transaction failed`;
       case 'delete_transaction':       return result?.success ? `deleted transaction` : `delete failed`;
       case 'update_transaction':       return result?.success ? `updated transaction` : `update failed`;
       case 'add_recurring_bill':       return result?.success ? `added recurring bill` : `bill failed`;
+      case 'update_recurring_bill':    return result?.success ? `updated recurring bill` : `bill update failed`;
+      case 'delete_recurring_bill':    return result?.success ? `deleted recurring bill` : `bill delete failed`;
       case 'mark_bill_paid':           return result?.success ? `marked bill paid` : `mark paid failed`;
       case 'create_budget':            return result?.success ? `created budget` : `budget failed`;
+      case 'update_budget':            return result?.success ? `updated budget` : `budget update failed`;
+      case 'delete_budget':            return result?.success ? `deleted budget` : `budget delete failed`;
       case 'create_category':          return result?.success ? `created category` : `category failed`;
-      case 'get_categories':           return `fetched categories`;
-      case 'get_insights':             return `fetched insights`;
+      case 'update_category':          return result?.success ? `updated category` : `category update failed`;
+      case 'delete_category':          return result?.success ? `deleted category` : `category delete failed`;
+      case 'create_auto_rule':         return result?.success ? `created auto rule` : `auto rule failed`;
+      case 'delete_auto_rule':         return result?.success ? `deleted auto rule` : `auto rule delete failed`;
       default:                         return name.replace(/_/g, ' ');
     }
   }

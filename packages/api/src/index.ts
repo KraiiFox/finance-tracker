@@ -28,6 +28,7 @@ import webhookRoutes from './routes/webhooks.js';
 import exportRoutes from './routes/export.js';
 import aiRoutes from './routes/ai.js';
 import ruleRoutes from './routes/rules.js';
+import paymentMethodRoutes from './routes/paymentMethods.js';
 
 const PORT = parseInt(process.env.PORT ?? '3001', 10);
 const HOST = process.env.HOST ?? '0.0.0.0';
@@ -119,6 +120,7 @@ async function buildApp() {
   await fastify.register(exportRoutes, { prefix: '/api/export' });
   await fastify.register(aiRoutes, { prefix: '/api/ai' });
   await fastify.register(ruleRoutes, { prefix: '/api/rules' });
+  await fastify.register(paymentMethodRoutes, { prefix: '/api/payment-methods' });
 
   // Health check (public)
   fastify.get('/api/health', { config: { public: true } }, async () => ({

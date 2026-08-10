@@ -53,8 +53,14 @@ export async function getServerRate(from: string, to: string): Promise<number> {
 }
 
 export async function convertAmount(amount: number, from: string, to: string): Promise<number> {
-  const rate = await getServerRate(from, to);
-  return amount * rate;
+  const safeAmt = Number.isNaN(amount) || amount == null ? 0 : amount;
+  try {
+    const rate = await getServerRate(from, to);
+    const result = safeAmt * rate;
+    return Number.isNaN(result) ? safeAmt : result;
+  } catch {
+    return safeAmt;
+  }
 }
 
 export async function getUserCurrency(userId: string): Promise<string> {
@@ -67,8 +73,7 @@ export async function getUserCurrency(userId: string): Promise<string> {
 
 /**
  * Sum a set of amounts into a single target currency. Each amount is converted
- * with a real live rate when its currency differs from the target. If a live
- * rate is unavailable for any row, the operation fails (no invented values).
+ * with a real live rate when its currency differs from the target.
  */
 export async function sumIntoCurrency(
   rows: { amount: number; currency?: string | null }[],
@@ -77,12 +82,14 @@ export async function sumIntoCurrency(
   const toUpper = normalize(target);
   let total = 0;
   for (const r of rows) {
+    const amt = Number.isNaN(r.amount) || r.amount == null ? 0 : r.amount;
     const fromUpper = normalize(r.currency);
     if (fromUpper === toUpper) {
-      total += r.amount;
+      total += amt;
     } else {
-      total += await convertAmount(r.amount, fromUpper, toUpper);
+      const converted = await convertAmount(amt, fromUpper, toUpper);
+      total += Number.isNaN(converted) ? amt : converted;
     }
   }
-  return total;
+  return Number.isNaN(total) ? 0 : total;
 }

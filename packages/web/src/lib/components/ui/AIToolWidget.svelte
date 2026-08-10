@@ -171,8 +171,8 @@
             </div>
           </div>
 
-        <!-- 6. get_bills -->
-        {:else if call.name === 'get_bills' && Array.isArray(call.result) && call.result.length > 0}
+        <!-- 6. get_recurring_bills_status / get_bills -->
+        {:else if (call.name === 'get_recurring_bills_status' || call.name === 'get_bills') && Array.isArray(call.result) && call.result.length > 0}
           <div class="data-card">
             <div class="data-card-header">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -212,12 +212,70 @@
               </div>
               <div class="stat-item">
                 <div class="stat-label">Net Savings</div>
-                <div class="stat-value accent">{formatCurrency(call.result.netSavings, call.result.currency)}</div>
+                <div class="stat-value accent">{formatCurrency(call.result.netSavings, call.result.currency)} ({call.result.savingsRate}%)</div>
               </div>
             </div>
           </div>
 
-        <!-- 8. Mutations / Action Confirmation Cards -->
+        <!-- 8. get_categories -->
+        {:else if call.name === 'get_categories' && Array.isArray(call.result) && call.result.length > 0}
+          <div class="data-card">
+            <div class="data-card-header">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M12 2H2v10l11.29 11.29a1 1 0 0 0 1.41 0l7.3-7.3a1 1 0 0 0 0-1.41L12 2z"/><circle cx="7" cy="7" r="1.5" fill="currentColor"/>
+              </svg>
+              Categories ({call.result.length})
+            </div>
+            <div class="cat-grid">
+              {#each call.result as cat}
+                <div class="cat-chip" style="border-left: 3px solid {cat.color || 'var(--color-accent)'}">
+                  <span class="cat-chip-name">{cat.name}</span>
+                  <span class="cat-chip-type">{cat.type}</span>
+                </div>
+              {/each}
+            </div>
+          </div>
+
+        <!-- 9. get_automation_rules -->
+        {:else if call.name === 'get_automation_rules' && Array.isArray(call.result) && call.result.length > 0}
+          <div class="data-card">
+            <div class="data-card-header">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
+              </svg>
+              Automation Rules ({call.result.length})
+            </div>
+            <div class="tx-list">
+              {#each call.result as rule}
+                <div class="tx-row">
+                  <span class="tx-desc font-medium">{rule.name}</span>
+                  <span class="text-xs text-muted">If "{rule.matchKeyword}"</span>
+                  {#if rule.categoryName}
+                    <span class="cat-pill">{rule.categoryName}</span>
+                  {/if}
+                  <span class="text-xs text-income">{rule.isActive ? 'Active' : 'Off'}</span>
+                </div>
+              {/each}
+            </div>
+          </div>
+
+        <!-- 10. get_insights -->
+        {:else if call.name === 'get_insights' && Array.isArray(call.result) && call.result.length > 0}
+          <div class="insights-list">
+            {#each call.result as insight}
+              <div class="insight-card {insight.type}">
+                <div class="insight-icon">
+                  {#if insight.type === 'positive'}✓{:else if insight.type === 'warning'}!{:else}i{/if}
+                </div>
+                <div class="insight-body">
+                  <div class="insight-title">{insight.title}</div>
+                  <div class="insight-msg">{insight.message}</div>
+                </div>
+              </div>
+            {/each}
+          </div>
+
+        <!-- 11. Actions & Mutation Cards -->
         {:else if call.result?.action === 'add_transaction' || call.name === 'add_transaction'}
           <div class="action-card">
             <div class="action-badge" class:income={call.result.type === 'income'}>
@@ -264,13 +322,22 @@
             <div class="action-amount">{formatCurrency(call.result.amount || call.args.amount)}<span class="action-period">/{call.result.period || 'm'}</span></div>
           </div>
 
+        {:else if call.result?.action === 'create_category' || call.name === 'create_category'}
+          <div class="action-card">
+            <div class="action-badge category">🏷️</div>
+            <div class="action-info">
+              <div class="action-title">{call.result.name || call.args.name}</div>
+              <div class="action-sub">Category created</div>
+            </div>
+          </div>
+
         {:else if call.result?.success && call.result.message}
           <div class="generic-success">
             <span class="check-icon">✓</span>
             {call.result.message}
           </div>
 
-        <!-- 9. Universal Dynamic Fallback Card for ANY array result -->
+        <!-- 12. Universal Dynamic Fallback Card for ANY array result -->
         {:else if Array.isArray(call.result) && call.result.length > 0}
           {@const cols = getTableCols(call.result)}
           {#if cols.length > 0}
@@ -304,7 +371,7 @@
             </div>
           {/if}
 
-        <!-- 10. Universal Dynamic Fallback Card for ANY object result -->
+        <!-- 13. Universal Dynamic Fallback Card for ANY object result -->
         {:else if typeof call.result === 'object' && call.result !== null && Object.keys(call.result).length > 0}
           <div class="data-card">
             <div class="data-card-header">
@@ -358,6 +425,84 @@
     border-bottom: 1px solid var(--color-border);
     background: var(--color-bg-card);
   }
+
+  /* Category Chip Grid */
+  .cat-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+    gap: 8px;
+    padding: 10px 12px;
+  }
+
+  .cat-chip {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 6px 10px;
+    background: var(--color-bg-card);
+    border-radius: 6px;
+  }
+
+  .cat-chip-name {
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: var(--color-text-primary);
+  }
+
+  .cat-chip-type {
+    font-size: 0.68rem;
+    color: var(--color-text-muted);
+    text-transform: capitalize;
+  }
+
+  /* Insights List */
+  .insights-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .insight-card {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    border: 1px solid var(--color-border);
+    background: var(--color-bg-elevated);
+  }
+
+  .insight-card.positive {
+    border-color: rgba(16, 185, 129, 0.3);
+    background: var(--color-income-subtle);
+  }
+  .insight-card.warning {
+    border-color: rgba(239, 68, 68, 0.3);
+    background: var(--color-expense-subtle);
+  }
+  .insight-card.info {
+    border-color: rgba(99, 102, 241, 0.3);
+    background: var(--color-accent-subtle);
+  }
+
+  .insight-icon {
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 700;
+    font-size: 0.78rem;
+    flex-shrink: 0;
+  }
+  .insight-card.positive .insight-icon { background: var(--color-income); color: #fff; }
+  .insight-card.warning .insight-icon  { background: var(--color-expense); color: #fff; }
+  .insight-card.info .insight-icon     { background: var(--color-accent); color: #fff; }
+
+  .insight-body { flex: 1; min-width: 0; }
+  .insight-title { font-size: 0.836rem; font-weight: 600; color: var(--color-text-primary); }
+  .insight-msg { font-size: 0.75rem; color: var(--color-text-secondary); margin-top: 2px; }
 
   /* Transaction list */
   .tx-list { padding: 4px 0; }
@@ -468,6 +613,7 @@
   .action-badge.paid   { background: var(--color-income-subtle); color: var(--color-income); font-size: 0.9rem; }
   .action-badge.bill   { background: var(--color-accent-subtle); color: var(--color-accent); font-size: 0.9rem; }
   .action-badge.budget { background: var(--color-warning-subtle); color: var(--color-warning); font-size: 1.1rem; }
+  .action-badge.category { background: var(--color-accent-subtle); color: var(--color-accent); font-size: 1rem; }
 
   .action-info { flex: 1; min-width: 0; }
   .action-title { font-size: 0.886rem; font-weight: 600; color: var(--color-text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

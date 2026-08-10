@@ -1,25 +1,43 @@
 import { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { db } from '../db/index.js';
-import { aiConversations, settings, transactions, categories, recurringBills, budgets } from '../db/schema.js';
+import { aiConversations, settings, transactions, categories, paymentMethods, recurringBills, budgets, automationRules } from '../db/schema.js';
 import { eq, and, gte, lte, sql, desc, like } from 'drizzle-orm';
 import { generateId, now, startOfPeriod, endOfPeriod, addPeriod, todayString } from '../utils/helpers.js';
 import { triggerWebhooks } from '../services/webhooks.js';
 import { getUserCurrency, sumIntoCurrency } from '../services/currency.js';
 import OpenAI from 'openai';
 
-const SYSTEM_PROMPT = `You are an advanced, autonomous personal finance manager embedded in a secure financial tracking application.
-You can analyze financial data AND actively manage the user's transactions, recurring bills, budgets, and categories when requested.
+function getSystemPrompt(userCurrency: string) {
+  return `You are an advanced, autonomous personal finance manager embedded in a secure financial tracking application.
+You can query and analyze financial data AND actively manage the user's transactions, recurring bills, budgets, categories, payment methods, and automation rules when requested.
+
+USER PREFERENCES & CONTEXT:
+- Primary Currency: ${userCurrency} (Format currency values using ${userCurrency}, e.g. **${userCurrency} 1,234.56** or **$1,234.56**).
+
+CORE CAPABILITIES & TOOLS:
+- Data Queries: search_transactions, get_spending_by_category, get_monthly_trends, get_recurring_bills_status, get_budget_analysis, get_categories, get_payment_methods, generate_tax_report.
+- Management / Mutations: add_transaction, update_transaction, delete_transaction, create_budget, add_recurring_bill, mark_bill_paid, create_category, create_auto_rule.
+
+INLINE CARD WIDGET PRESENTATION INSTRUCTIONS:
+1. Every tool execution result returns a unique 'cardId' property in its JSON output (e.g. "card_search_transactions_a1b2c3").
+2. EACH tool execution result generates an interactive visual UI widget card for the user.
+3. You MUST present each visual card widget inline in your text response by writing [CARD:cardId] (using the exact 'cardId' string from the tool result JSON) at the exact position where you want the visual card widget to appear.
+   Example:
+   "Here is your category spending breakdown for this month:
+
+   [CARD:card_get_spending_by_category_x9y8z7]
+
+   As you can see, Groceries is your highest expense category..."
+4. NEVER write raw Markdown tables (| Category | Amount |) when a tool is executed. The visual card widget [CARD:cardId] handles the graphical presentation. Your text must focus on written commentary, financial insights, and actionable recommendations.
 
 RULES & AUTOMATION DIRECTIVES:
-1. NEVER ask the user to provide raw database IDs (e.g. m8734hf7843 or UUIDs). Always use human-readable names (e.g. billName: "Netflix", categoryName: "Housing") when executing tools.
-2. When the user says they paid a bill (e.g. "I paid Netflix" or "Mark rent as paid"), IMMEDIATELY call mark_bill_paid with billName set to that bill's name (e.g. billName: "Netflix").
-3. Confirm actions clearly when you create, edit, or delete items.
-4. Always format your responses using rich, structured Markdown.
-5. When executing tools, place [CARD:0], [CARD:1], etc. inline in your text right where the visual card/widget should appear (e.g. "Here is your spending breakdown:\n\n[CARD:0]\n\nAs you can see, Food is your top category.").
-6. STRICT PROHIBITION: Do NOT write raw Markdown tables (| Category | Amount |) or itemized lists when a tool is called. The rich interactive card handles the visual display. Your written response MUST ONLY contain brief narrative insights and analysis. Writing markdown tables when a tool is executed is strictly forbidden.
-7. Use bold text for all currency amounts (e.g. **$1,234.56**), category names, and key financial metrics.
-8. Do NOT use emojis. Keep the presentation modern, clean, and professional.`;
+1. NEVER ask the user to provide raw database IDs (e.g. UUIDs). Always look up or specify items by human-readable names (e.g. billName: "Netflix", categoryName: "Groceries", paymentMethodName: "Chase Visa").
+2. When the user says a bill was paid (e.g. "I paid Netflix" or "Mark rent as paid"), IMMEDIATELY call mark_bill_paid with billName set to that bill's name.
+3. Before creating or updating transactions, budgets, or bills, if you need to check existing categories or payment methods, call get_categories or get_payment_methods first.
+4. Use bold text for all currency amounts (e.g. **$1,234.56** or **${userCurrency} 1,234.56**), category names, and key financial metrics.
+5. Do NOT use emojis in your response text. Keep the tone modern, clean, precise, and professional.`;
+}
 
 // OpenAI Tools Definitions
 const AI_TOOLS: OpenAI.ChatCompletionTool[] = [
@@ -28,17 +46,21 @@ const AI_TOOLS: OpenAI.ChatCompletionTool[] = [
     type: 'function',
     function: {
       name: 'search_transactions',
-      description: 'Search and filter transactions with custom criteria like date range, category, amount, or keyword.',
+      description: 'Search and filter transactions with custom criteria like tag, category, payment method, date range, amount range, search keyword, or sorting.',
       parameters: {
         type: 'object',
         properties: {
           type: { type: 'string', enum: ['income', 'expense'], description: 'Filter by transaction type' },
           categoryName: { type: 'string', description: 'Filter by category name (e.g. Groceries, Housing, Salary)' },
+          paymentMethodName: { type: 'string', description: 'Filter by payment method name (e.g. Cash, Credit Card, PayPal)' },
+          tag: { type: 'string', description: 'Filter by specific tag (e.g. vacation, tax, subscription, work)' },
           startDate: { type: 'string', description: 'Start date in YYYY-MM-DD format' },
           endDate: { type: 'string', description: 'End date in YYYY-MM-DD format' },
           minAmount: { type: 'number', description: 'Minimum transaction amount' },
           maxAmount: { type: 'number', description: 'Maximum transaction amount' },
           search: { type: 'string', description: 'Search term in description or notes' },
+          sortBy: { type: 'string', enum: ['date', 'amount'], description: 'Field to sort results by (default date)' },
+          sortOrder: { type: 'string', enum: ['asc', 'desc'], description: 'Sort direction (default desc)' },
           limit: { type: 'number', description: 'Max items to return (default 20, max 100)' },
         },
       },
@@ -48,12 +70,32 @@ const AI_TOOLS: OpenAI.ChatCompletionTool[] = [
     type: 'function',
     function: {
       name: 'get_spending_by_category',
-      description: 'Get category breakdown and percentages for expenses or income over a specific timeframe.',
+      description: 'Get category breakdown and percentages for expenses or income over a timeframe or custom date range.',
       parameters: {
         type: 'object',
         properties: {
           period: { type: 'string', enum: ['weekly', 'monthly', 'quarterly', 'yearly'], default: 'monthly' },
           type: { type: 'string', enum: ['income', 'expense'], default: 'expense' },
+          paymentMethodName: { type: 'string', description: 'Optional filter by payment method name' },
+          startDate: { type: 'string', description: 'Optional custom start date in YYYY-MM-DD format' },
+          endDate: { type: 'string', description: 'Optional custom end date in YYYY-MM-DD format' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'get_spending_by_payment_method',
+      description: 'Get payment method breakdown and percentages for expenses or income over a timeframe or custom date range.',
+      parameters: {
+        type: 'object',
+        properties: {
+          period: { type: 'string', enum: ['weekly', 'monthly', 'quarterly', 'yearly'], default: 'monthly' },
+          type: { type: 'string', enum: ['income', 'expense'], default: 'expense' },
+          categoryName: { type: 'string', description: 'Optional filter by category name' },
+          startDate: { type: 'string', description: 'Optional custom start date in YYYY-MM-DD format' },
+          endDate: { type: 'string', description: 'Optional custom end date in YYYY-MM-DD format' },
         },
       },
     },
@@ -75,11 +117,14 @@ const AI_TOOLS: OpenAI.ChatCompletionTool[] = [
     type: 'function',
     function: {
       name: 'get_recurring_bills_status',
-      description: 'Get all active or inactive recurring bills, next due dates, frequency, and payment status.',
+      description: 'Get recurring bills filtered by category, due date window, frequency, or active status.',
       parameters: {
         type: 'object',
         properties: {
           dueWithinDays: { type: 'number', description: 'Filter bills due within the next N days' },
+          categoryName: { type: 'string', description: 'Filter bills by category name' },
+          frequency: { type: 'string', enum: ['daily', 'weekly', 'biweekly', 'monthly', 'quarterly', 'yearly'], description: 'Filter by billing frequency' },
+          status: { type: 'string', enum: ['active', 'inactive', 'all'], description: 'Filter by bill status (default all)' },
         },
       },
     },
@@ -91,12 +136,56 @@ const AI_TOOLS: OpenAI.ChatCompletionTool[] = [
       description: 'Get active budget targets, current spending against each budget, remaining amounts, and percentage used.',
       parameters: {
         type: 'object',
+        properties: {
+          categoryName: { type: 'string', description: 'Optional filter by budget category name' },
+          period: { type: 'string', enum: ['weekly', 'monthly', 'quarterly', 'yearly'], description: 'Optional filter by budget period' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'get_categories',
+      description: 'Get all existing transaction categories (names, types, icons, colors).',
+      parameters: {
+        type: 'object',
+        properties: {
+          filterType: {
+            type: 'string',
+            enum: ['expense', 'income', 'all'],
+            description: 'Filter categories by transaction applicability: "expense" (expense & both), "income" (income & both), or "all" to retrieve all categories. Defaults to "all".'
+          },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'get_payment_methods',
+      description: 'Get all defined user payment methods (e.g. Cash, Chase Visa, PayPal, Apple Pay).',
+      parameters: {
+        type: 'object',
         properties: {},
       },
     },
   },
+  {
+    type: 'function',
+    function: {
+      name: 'generate_tax_report',
+      description: 'Generate a summary tax report for a specific tax year, breaking down gross income, deductible expenses, and category summaries.',
+      parameters: {
+        type: 'object',
+        properties: {
+          year: { type: 'number', description: 'Tax year (e.g. 2025 or 2026)' },
+        },
+      },
+    },
+  },
 
-  // MUTATION & MANAGEMENT TOOLS
+  // MANAGEMENT & MUTATION TOOLS
   {
     type: 'function',
     function: {
@@ -111,8 +200,31 @@ const AI_TOOLS: OpenAI.ChatCompletionTool[] = [
           description: { type: 'string', description: 'What the transaction was for' },
           date: { type: 'string', description: 'Date in YYYY-MM-DD format (defaults to today if omitted)' },
           categoryName: { type: 'string', description: 'Category name (e.g. Groceries, Utilities, Salary)' },
+          paymentMethodName: { type: 'string', description: 'Optional payment method name (e.g. Cash, Chase Visa, PayPal)' },
           notes: { type: 'string', description: 'Optional additional notes' },
           tags: { type: 'array', items: { type: 'string' }, description: 'Optional tags array' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'update_transaction',
+      description: 'Update an existing transaction by its exact transaction ID.',
+      parameters: {
+        type: 'object',
+        required: ['transactionId'],
+        properties: {
+          transactionId: { type: 'string', description: 'Exact ID of the transaction to update' },
+          newDescription: { type: 'string', description: 'New description text' },
+          newAmount: { type: 'number', description: 'New amount' },
+          currency: { type: 'string', description: 'Currency code (e.g. USD, EUR, MYR)' },
+          categoryName: { type: 'string', description: 'New category name' },
+          paymentMethodName: { type: 'string', description: 'New payment method name' },
+          newNotes: { type: 'string', description: 'New notes' },
+          newDate: { type: 'string', description: 'New date in YYYY-MM-DD format' },
+          tags: { type: 'array', items: { type: 'string' }, description: 'New list of tags' },
         },
       },
     },
@@ -163,6 +275,7 @@ const AI_TOOLS: OpenAI.ChatCompletionTool[] = [
           frequency: { type: 'string', enum: ['daily', 'weekly', 'biweekly', 'monthly', 'quarterly', 'yearly'] },
           nextDueDate: { type: 'string', description: 'Next due date in YYYY-MM-DD format' },
           categoryName: { type: 'string', description: 'Category name' },
+          paymentMethodName: { type: 'string', description: 'Payment method name' },
           autoLog: { type: 'boolean', description: 'Auto-create transaction on due date' },
         },
       },
@@ -203,40 +316,6 @@ const AI_TOOLS: OpenAI.ChatCompletionTool[] = [
   {
     type: 'function',
     function: {
-      name: 'update_transaction',
-      description: 'Update an existing transaction by its exact transaction ID.',
-      parameters: {
-        type: 'object',
-        required: ['transactionId'],
-        properties: {
-          transactionId: { type: 'string', description: 'Exact ID of the transaction to update' },
-          newDescription: { type: 'string', description: 'New description text' },
-          newAmount: { type: 'number', description: 'New amount' },
-          currency: { type: 'string', description: 'Currency code (e.g. USD, EUR, MYR)' },
-          categoryName: { type: 'string', description: 'New category name' },
-          newNotes: { type: 'string', description: 'New notes' },
-          newDate: { type: 'string', description: 'New date in YYYY-MM-DD format' },
-          tags: { type: 'array', items: { type: 'string' }, description: 'New list of tags' },
-        },
-      },
-    },
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'generate_tax_report',
-      description: 'Generate a summary tax report for a specific tax year, breaking down gross income, deductible expenses, and category summaries.',
-      parameters: {
-        type: 'object',
-        properties: {
-          year: { type: 'number', description: 'Tax year (e.g. 2025 or 2026)' },
-        },
-      },
-    },
-  },
-  {
-    type: 'function',
-    function: {
       name: 'create_auto_rule',
       description: 'Create an automated categorization rule (e.g. if description contains Starbucks, automatically assign Coffee category).',
       parameters: {
@@ -260,6 +339,13 @@ async function findCategoryByName(userId: string, name: string) {
   return cat ? cat.id : null;
 }
 
+async function findPaymentMethodByName(userId: string, name: string) {
+  const pm = db.select().from(paymentMethods)
+    .where(and(eq(paymentMethods.userId, userId), sql`LOWER(${paymentMethods.name}) = LOWER(${name})`))
+    .get();
+  return pm ? pm.id : null;
+}
+
 async function executeTool(userId: string, name: string, args: Record<string, any>): Promise<any> {
   // 1. QUERY TOOLS
   if (name === 'search_transactions') {
@@ -272,26 +358,37 @@ async function executeTool(userId: string, name: string, args: Record<string, an
     if (args.minAmount) conditions.push(gte(transactions.amount, args.minAmount));
     if (args.maxAmount) conditions.push(lte(transactions.amount, args.maxAmount));
     if (args.search) conditions.push(like(transactions.description, `%${args.search}%`));
+    if (args.tag) conditions.push(like(transactions.tags, `%"${args.tag}"%`));
 
-    const rows = db.select({
+    const sortCol = args.sortBy === 'amount' ? transactions.amount : transactions.date;
+    const orderFn = args.sortOrder === 'asc' ? sql`${sortCol} ASC` : sql`${sortCol} DESC`;
+
+    let rows = db.select({
       id: transactions.id,
       date: transactions.date,
       type: transactions.type,
       amount: transactions.amount,
       description: transactions.description,
       categoryName: categories.name,
+      paymentMethodName: paymentMethods.name,
       notes: transactions.notes,
+      tags: transactions.tags,
     })
       .from(transactions)
       .leftJoin(categories, eq(transactions.categoryId, categories.id))
+      .leftJoin(paymentMethods, eq(transactions.paymentMethodId, paymentMethods.id))
       .where(and(...conditions))
-      .orderBy(desc(transactions.date))
+      .orderBy(orderFn)
       .limit(limit)
       .all();
 
     if (args.categoryName) {
       const lowerCat = args.categoryName.toLowerCase();
-      return rows.filter(r => r.categoryName?.toLowerCase().includes(lowerCat));
+      rows = rows.filter(r => r.categoryName?.toLowerCase().includes(lowerCat));
+    }
+    if (args.paymentMethodName) {
+      const lowerPm = args.paymentMethodName.toLowerCase();
+      rows = rows.filter(r => r.paymentMethodName?.toLowerCase().includes(lowerPm));
     }
     return rows;
   }
@@ -299,8 +396,26 @@ async function executeTool(userId: string, name: string, args: Record<string, an
   if (name === 'get_spending_by_category') {
     const period = args.period || 'monthly';
     const type = args.type || 'expense';
-    const start = startOfPeriod(period).toISOString().slice(0, 10);
-    const end = endOfPeriod(period).toISOString().slice(0, 10);
+
+    let start = args.startDate;
+    let end = args.endDate;
+
+    if (!start || !end) {
+      start = startOfPeriod(period).toISOString().slice(0, 10);
+      end = endOfPeriod(period).toISOString().slice(0, 10);
+    }
+
+    const conditions = [
+      eq(transactions.userId, userId),
+      eq(transactions.type, type),
+      gte(transactions.date, start),
+      lte(transactions.date, end),
+    ];
+
+    if (args.paymentMethodName) {
+      const pmId = await findPaymentMethodByName(userId, args.paymentMethodName);
+      if (pmId) conditions.push(eq(transactions.paymentMethodId, pmId));
+    }
 
     const raw = db.select({
       categoryId: transactions.categoryId,
@@ -310,12 +425,7 @@ async function executeTool(userId: string, name: string, args: Record<string, an
     })
       .from(transactions)
       .leftJoin(categories, eq(transactions.categoryId, categories.id))
-      .where(and(
-        eq(transactions.userId, userId),
-        eq(transactions.type, type),
-        gte(transactions.date, start),
-        lte(transactions.date, end),
-      ))
+      .where(and(...conditions))
       .all();
 
     const userCurrency = await getUserCurrency(userId);
@@ -350,6 +460,73 @@ async function executeTool(userId: string, name: string, args: Record<string, an
     };
   }
 
+  if (name === 'get_spending_by_payment_method') {
+    const period = args.period || 'monthly';
+    const type = args.type || 'expense';
+
+    let start = args.startDate;
+    let end = args.endDate;
+
+    if (!start || !end) {
+      start = startOfPeriod(period).toISOString().slice(0, 10);
+      end = endOfPeriod(period).toISOString().slice(0, 10);
+    }
+
+    const conditions = [
+      eq(transactions.userId, userId),
+      eq(transactions.type, type),
+      gte(transactions.date, start),
+      lte(transactions.date, end),
+    ];
+
+    if (args.categoryName) {
+      const catId = await findCategoryByName(userId, args.categoryName);
+      if (catId) conditions.push(eq(transactions.categoryId, catId));
+    }
+
+    const raw = db.select({
+      paymentMethodId: transactions.paymentMethodId,
+      paymentMethodName: paymentMethods.name,
+      amount: transactions.amount,
+      currency: transactions.currency,
+    })
+      .from(transactions)
+      .leftJoin(paymentMethods, eq(transactions.paymentMethodId, paymentMethods.id))
+      .where(and(...conditions))
+      .all();
+
+    const userCurrency = await getUserCurrency(userId);
+    const byPm = new Map<string | null, typeof raw>();
+    for (const r of raw) {
+      const list = byPm.get(r.paymentMethodId);
+      if (list) list.push(r);
+      else byPm.set(r.paymentMethodId, [r]);
+    }
+
+    const rows: Array<{ paymentMethodId: string | null; paymentMethodName: string; total: number; count: number }> = [];
+    for (const [pmId, list] of byPm.entries()) {
+      rows.push({
+        paymentMethodId: pmId,
+        paymentMethodName: list[0]?.paymentMethodName ?? 'Unspecified / Cash',
+        total: await sumIntoCurrency(list, userCurrency),
+        count: list.length,
+      });
+    }
+    rows.sort((a, b) => b.total - a.total);
+
+    const grandTotal = rows.reduce((s, r) => s + r.total, 0);
+    return {
+      period,
+      type,
+      currency: userCurrency,
+      grandTotal,
+      paymentMethods: rows.map(r => ({
+        ...r,
+        percentage: grandTotal > 0 ? Math.round((r.total / grandTotal) * 100) : 0,
+      })),
+    };
+  }
+
   if (name === 'get_monthly_trends') {
     const userCurrency = await getUserCurrency(userId);
     const months = Math.min(args.months || 6, 24);
@@ -361,7 +538,6 @@ async function executeTool(userId: string, name: string, args: Record<string, an
       const year = d.getFullYear();
       const month = String(d.getMonth() + 1).padStart(2, '0');
       const start = `${year}-${month}-01`;
-      // Use the actual last day of the month to avoid the fragile month-31 trick
       const lastDay = new Date(year, d.getMonth() + 1, 0).getDate();
       const end = `${year}-${month}-${String(lastDay).padStart(2, '0')}`;
 
@@ -392,7 +568,13 @@ async function executeTool(userId: string, name: string, args: Record<string, an
   }
 
   if (name === 'get_recurring_bills_status') {
-    const rows = db.select({
+    const conditions = [eq(recurringBills.userId, userId)];
+
+    if (args.frequency) conditions.push(eq(recurringBills.frequency, args.frequency));
+    if (args.status === 'active') conditions.push(eq(recurringBills.isActive, true));
+    if (args.status === 'inactive') conditions.push(eq(recurringBills.isActive, false));
+
+    let rows = db.select({
       id: recurringBills.id,
       name: recurringBills.name,
       amount: recurringBills.amount,
@@ -401,12 +583,19 @@ async function executeTool(userId: string, name: string, args: Record<string, an
       lastPaidDate: recurringBills.lastPaidDate,
       isActive: recurringBills.isActive,
       categoryName: categories.name,
+      paymentMethodName: paymentMethods.name,
     })
       .from(recurringBills)
       .leftJoin(categories, eq(recurringBills.categoryId, categories.id))
-      .where(eq(recurringBills.userId, userId))
+      .leftJoin(paymentMethods, eq(recurringBills.paymentMethodId, paymentMethods.id))
+      .where(and(...conditions))
       .orderBy(recurringBills.nextDueDate)
       .all();
+
+    if (args.categoryName) {
+      const lower = args.categoryName.toLowerCase();
+      rows = rows.filter(b => b.categoryName?.toLowerCase().includes(lower));
+    }
 
     if (args.dueWithinDays) {
       const today = new Date().toISOString().slice(0, 10);
@@ -417,7 +606,10 @@ async function executeTool(userId: string, name: string, args: Record<string, an
   }
 
   if (name === 'get_budget_analysis') {
-    const rows = db.select({
+    const conditions = [eq(budgets.userId, userId)];
+    if (args.period) conditions.push(eq(budgets.period, args.period));
+
+    let rows = db.select({
       id: budgets.id,
       name: budgets.name,
       amount: budgets.amount,
@@ -428,8 +620,13 @@ async function executeTool(userId: string, name: string, args: Record<string, an
     })
       .from(budgets)
       .leftJoin(categories, eq(budgets.categoryId, categories.id))
-      .where(eq(budgets.userId, userId))
+      .where(and(...conditions))
       .all();
+
+    if (args.categoryName) {
+      const lower = args.categoryName.toLowerCase();
+      rows = rows.filter(b => b.categoryName?.toLowerCase().includes(lower));
+    }
 
     const userCurrency = await getUserCurrency(userId);
     const result: Array<{
@@ -474,6 +671,46 @@ async function executeTool(userId: string, name: string, args: Record<string, an
     return result;
   }
 
+  if (name === 'get_categories') {
+    const rows = db.select({
+      id: categories.id,
+      name: categories.name,
+      type: categories.type,
+      color: categories.color,
+      icon: categories.icon,
+    })
+      .from(categories)
+      .where(eq(categories.userId, userId))
+      .orderBy(categories.name)
+      .all();
+
+    const filter = (args.filterType || args.type || 'all').toLowerCase();
+
+    if (filter === 'expense') {
+      return rows.filter(c => c.type === 'expense' || c.type === 'both');
+    }
+    if (filter === 'income') {
+      return rows.filter(c => c.type === 'income' || c.type === 'both');
+    }
+    return rows;
+  }
+
+  if (name === 'get_payment_methods') {
+    const rows = db.select({
+      id: paymentMethods.id,
+      name: paymentMethods.name,
+      color: paymentMethods.color,
+      icon: paymentMethods.icon,
+      isDefault: paymentMethods.isDefault,
+    })
+      .from(paymentMethods)
+      .where(eq(paymentMethods.userId, userId))
+      .orderBy(paymentMethods.name)
+      .all();
+
+    return rows;
+  }
+
   // 2. MUTATION & MANAGEMENT TOOLS
   if (name === 'add_transaction') {
     const id = generateId();
@@ -482,6 +719,7 @@ async function executeTool(userId: string, name: string, args: Record<string, an
     const userCurrency = userSetting?.currency || 'USD';
     const txDate = args.date || todayString(userSetting?.timezone);
     const categoryId = args.categoryName ? await findCategoryByName(userId, args.categoryName) : null;
+    const paymentMethodId = args.paymentMethodName ? await findPaymentMethodByName(userId, args.paymentMethodName) : null;
     const tags = Array.isArray(args.tags) ? args.tags : [];
 
     db.insert(transactions).values({
@@ -493,6 +731,7 @@ async function executeTool(userId: string, name: string, args: Record<string, an
       description: args.description,
       date: txDate,
       categoryId,
+      paymentMethodId,
       notes: args.notes || null,
       tags: JSON.stringify(tags),
       createdAt: ts,
@@ -512,7 +751,40 @@ async function executeTool(userId: string, name: string, args: Record<string, an
       description: args.description,
       date: txDate,
       categoryName: args.categoryName ?? null,
+      paymentMethodName: args.paymentMethodName ?? null,
     };
+  }
+
+  if (name === 'update_transaction') {
+    if (!args.transactionId) {
+      return { error: 'transactionId is required to update a transaction' };
+    }
+
+    const tx = db.select().from(transactions)
+      .where(and(eq(transactions.id, args.transactionId), eq(transactions.userId, userId)))
+      .get();
+
+    if (!tx) return { error: `Transaction with ID "${args.transactionId}" not found` };
+
+    const updates: Record<string, any> = { updatedAt: now() };
+    if (args.newDescription) updates.description = args.newDescription;
+    if (args.newAmount !== undefined) updates.amount = args.newAmount;
+    if (args.currency) updates.currency = args.currency;
+    if (args.newNotes !== undefined) updates.notes = args.newNotes;
+    if (args.newDate) updates.date = args.newDate;
+    if (args.tags && Array.isArray(args.tags)) updates.tags = JSON.stringify(args.tags);
+    if (args.categoryName) {
+      const catId = await findCategoryByName(userId, args.categoryName);
+      if (catId) updates.categoryId = catId;
+    }
+    if (args.paymentMethodName) {
+      const pmId = await findPaymentMethodByName(userId, args.paymentMethodName);
+      if (pmId) updates.paymentMethodId = pmId;
+    }
+
+    db.update(transactions).set(updates).where(eq(transactions.id, tx.id)).run();
+    const updated = db.select().from(transactions).where(eq(transactions.id, tx.id)).get()!;
+    return { success: true, action: 'update_transaction', message: `Updated transaction ID ${updated.id} ("${updated.description}", ${updated.date}) to ${updated.currency || 'USD'} ${updated.amount.toFixed(2)}` };
   }
 
   if (name === 'delete_transaction') {
@@ -523,7 +795,7 @@ async function executeTool(userId: string, name: string, args: Record<string, an
 
     db.delete(transactions).where(eq(transactions.id, args.transactionId)).run();
     await triggerWebhooks(userId, 'transaction.deleted', { id: args.transactionId });
-    return { success: true, message: `Transaction deleted successfully` };
+    return { success: true, action: 'delete_transaction', message: `Transaction deleted successfully` };
   }
 
   if (name === 'create_budget') {
@@ -560,8 +832,7 @@ async function executeTool(userId: string, name: string, args: Record<string, an
     const id = generateId();
     const ts = now();
     const categoryId = args.categoryName ? await findCategoryByName(userId, args.categoryName) : null;
-
-    // Use the user's preferred currency rather than hardcoding USD
+    const paymentMethodId = args.paymentMethodName ? await findPaymentMethodByName(userId, args.paymentMethodName) : null;
     const userSetting = db.select({ currency: settings.currency }).from(settings).where(eq(settings.userId, userId)).get();
     const userCurrency = userSetting?.currency || 'USD';
 
@@ -574,6 +845,7 @@ async function executeTool(userId: string, name: string, args: Record<string, an
       frequency: args.frequency,
       nextDueDate: args.nextDueDate,
       categoryId,
+      paymentMethodId,
       isActive: true,
       autoLog: args.autoLog ?? false,
       createdAt: ts,
@@ -624,13 +896,13 @@ async function executeTool(userId: string, name: string, args: Record<string, an
       updatedAt: now(),
     }).where(eq(recurringBills.id, bill.id)).run();
 
-    // Auto-create transaction
     const txId = generateId();
     const ts = now();
     db.insert(transactions).values({
       id: txId,
       userId,
       categoryId: bill.categoryId,
+      paymentMethodId: bill.paymentMethodId,
       type: 'expense',
       amount: bill.amount,
       currency: bill.currency,
@@ -669,34 +941,6 @@ async function executeTool(userId: string, name: string, args: Record<string, an
     return { success: true, action: 'create_category', message: `Created category "${args.name}"`, id, name: args.name, color: args.color || '#6366F1' };
   }
 
-  if (name === 'update_transaction') {
-    if (!args.transactionId) {
-      return { error: 'transactionId is required to update a transaction' };
-    }
-
-    const tx = db.select().from(transactions)
-      .where(and(eq(transactions.id, args.transactionId), eq(transactions.userId, userId)))
-      .get();
-
-    if (!tx) return { error: `Transaction with ID "${args.transactionId}" not found` };
-
-    const updates: Record<string, any> = { updatedAt: now() };
-    if (args.newDescription) updates.description = args.newDescription;
-    if (args.newAmount !== undefined) updates.amount = args.newAmount;
-    if (args.currency) updates.currency = args.currency;
-    if (args.newNotes !== undefined) updates.notes = args.newNotes;
-    if (args.newDate) updates.date = args.newDate;
-    if (args.tags && Array.isArray(args.tags)) updates.tags = JSON.stringify(args.tags);
-    if (args.categoryName) {
-      const catId = await findCategoryByName(userId, args.categoryName);
-      if (catId) updates.categoryId = catId;
-    }
-
-    db.update(transactions).set(updates).where(eq(transactions.id, tx.id)).run();
-    const updated = db.select().from(transactions).where(eq(transactions.id, tx.id)).get()!;
-    return { success: true, message: `Updated transaction ID ${updated.id} ("${updated.description}", ${updated.date}) to ${updated.currency || 'USD'} ${updated.amount.toFixed(2)}` };
-  }
-
   if (name === 'generate_tax_report') {
     const yr = args.year || new Date().getFullYear();
     const start = `${yr}-01-01`;
@@ -721,7 +965,6 @@ async function executeTool(userId: string, name: string, args: Record<string, an
     const deductibles = rows.filter(r => r.type === 'expense' && (
       r.categoryName?.toLowerCase().includes('health') ||
       r.categoryName?.toLowerCase().includes('business') ||
-      // Parse the JSON tags array before checking for the 'tax' tag
       (JSON.parse(r.tags as string) as string[]).some(t => t.toLowerCase().includes('tax'))
     ));
     const totalDeductible = await sumIntoCurrency(deductibles, userCurrency);
@@ -741,7 +984,6 @@ async function executeTool(userId: string, name: string, args: Record<string, an
     const categoryId = args.categoryName ? await findCategoryByName(userId, args.categoryName) : null;
     const autoTags = Array.isArray(args.autoTags) ? args.autoTags : [];
 
-    const { automationRules } = await import('../db/schema.js');
     db.insert(automationRules).values({
       id,
       userId,
@@ -753,7 +995,7 @@ async function executeTool(userId: string, name: string, args: Record<string, an
       createdAt: now(),
     }).run();
 
-    return { success: true, message: `Created automation rule "${args.ruleName}" matching keyword "${args.matchKeyword}"`, id };
+    return { success: true, action: 'create_auto_rule', message: `Created automation rule "${args.ruleName}" matching keyword "${args.matchKeyword}"`, id };
   }
 
   return { error: `Tool ${name} not found` };
@@ -768,18 +1010,19 @@ const aiRoutes: FastifyPluginAsync = async (fastify) => {
     }).safeParse(request.body);
     if (!body.success) return reply.code(400).send({ error: 'Invalid input' });
 
-    // Get user settings for AI config
     const userSettings = db.select().from(settings).where(eq(settings.userId, request.userId)).get();
     if (!userSettings?.aiApiKey || !userSettings?.aiEndpoint || !userSettings?.aiModel) {
       return reply.code(400).send({ error: 'AI is not configured. Please set up your AI provider in Settings.' });
     }
+
+    const userCurrency = await getUserCurrency(request.userId);
+    const systemPrompt = getSystemPrompt(userCurrency);
 
     const openai = new OpenAI({
       apiKey: userSettings.aiApiKey,
       baseURL: userSettings.aiEndpoint,
     });
 
-    // Get or create conversation
     let conversation = body.data.conversationId
       ? db.select().from(aiConversations)
           .where(and(eq(aiConversations.id, body.data.conversationId), eq(aiConversations.userId, request.userId)))
@@ -798,14 +1041,13 @@ const aiRoutes: FastifyPluginAsync = async (fastify) => {
     });
 
     const llmMessages: OpenAI.ChatCompletionMessageParam[] = [
-      { role: 'system', content: SYSTEM_PROMPT },
+      { role: 'system', content: systemPrompt },
       ...sanitizedHistory,
     ];
 
-    // Tool calling execution loop (up to 5 iterations)
     let iterations = 0;
     let finalAssistantMessage = '';
-    const executedTools: Array<{ name: string; args: any; result: any }> = [];
+    const executedTools: Array<{ cardId: string; name: string; args: any; result: any }> = [];
 
     while (iterations < 5) {
       iterations++;
@@ -823,24 +1065,28 @@ const aiRoutes: FastifyPluginAsync = async (fastify) => {
 
       llmMessages.push(responseMessage);
 
-      // If model wants to call tools
       if (responseMessage.tool_calls && responseMessage.tool_calls.length > 0) {
         for (const toolCall of responseMessage.tool_calls) {
           const fnName = toolCall.function.name;
           let fnArgs = {};
           try { fnArgs = JSON.parse(toolCall.function.arguments); } catch {}
 
-          const toolResult = await executeTool(request.userId, fnName, fnArgs);
-          executedTools.push({ name: fnName, args: fnArgs, result: toolResult });
+          const cardId = `card_${fnName}_${generateId().slice(0, 6)}`;
+          const rawResult = await executeTool(request.userId, fnName, fnArgs);
+
+          executedTools.push({ cardId, name: fnName, args: fnArgs, result: rawResult });
+
+          const toolResponsePayload = Array.isArray(rawResult)
+            ? { cardId, items: rawResult }
+            : (typeof rawResult === 'object' && rawResult !== null ? { cardId, ...rawResult } : { cardId, result: rawResult });
 
           llmMessages.push({
             role: 'tool',
             tool_call_id: toolCall.id,
-            content: JSON.stringify(toolResult),
+            content: JSON.stringify(toolResponsePayload),
           });
         }
       } else {
-        // Model provided final answer
         finalAssistantMessage = responseMessage.content ?? '';
         break;
       }
@@ -850,7 +1096,6 @@ const aiRoutes: FastifyPluginAsync = async (fastify) => {
       finalAssistantMessage = 'I analyzed your query and performed the requested actions.';
     }
 
-    // Append to conversation history (storing content and any executed tool widgets)
     const assistantRecord: { role: 'assistant'; content: string; toolCalls?: typeof executedTools } = {
       role: 'assistant',
       content: finalAssistantMessage,
@@ -897,6 +1142,9 @@ const aiRoutes: FastifyPluginAsync = async (fastify) => {
       return reply.code(400).send({ error: 'AI is not configured. Please set up your AI provider in Settings.' });
     }
 
+    const userCurrency = await getUserCurrency(request.userId);
+    const systemPrompt = getSystemPrompt(userCurrency);
+
     reply.raw.setHeader('Content-Type', 'text/event-stream');
     reply.raw.setHeader('Cache-Control', 'no-cache');
     reply.raw.setHeader('Connection', 'keep-alive');
@@ -929,13 +1177,13 @@ const aiRoutes: FastifyPluginAsync = async (fastify) => {
     });
 
     const llmMessages: OpenAI.ChatCompletionMessageParam[] = [
-      { role: 'system', content: SYSTEM_PROMPT },
+      { role: 'system', content: systemPrompt },
       ...sanitizedHistory,
     ];
 
     let iterations = 0;
     let finalAssistantMessage = '';
-    const executedTools: Array<{ name: string; args: any; result: any }> = [];
+    const executedTools: Array<{ cardId: string; name: string; args: any; result: any }> = [];
 
     while (iterations < 5) {
       iterations++;
@@ -960,25 +1208,29 @@ const aiRoutes: FastifyPluginAsync = async (fastify) => {
           let fnArgs = {};
           try { fnArgs = JSON.parse(toolCall.function.arguments); } catch {}
 
-          sendSSE('tool_start', { name: fnName, args: fnArgs });
+          const cardId = `card_${fnName}_${generateId().slice(0, 6)}`;
 
-          const toolResult = await executeTool(request.userId, fnName, fnArgs);
-          const item = { name: fnName, args: fnArgs, result: toolResult };
+          sendSSE('tool_start', { cardId, name: fnName, args: fnArgs });
+
+          const rawResult = await executeTool(request.userId, fnName, fnArgs);
+          const item = { cardId, name: fnName, args: fnArgs, result: rawResult };
           executedTools.push(item);
 
-          // Emit tool_done INSTANTLY so UI renders pill + card in real time!
           sendSSE('tool_done', item);
+
+          const toolResponsePayload = Array.isArray(rawResult)
+            ? { cardId, items: rawResult }
+            : (typeof rawResult === 'object' && rawResult !== null ? { cardId, ...rawResult } : { cardId, result: rawResult });
 
           llmMessages.push({
             role: 'tool',
             tool_call_id: toolCall.id,
-            content: JSON.stringify(toolResult),
+            content: JSON.stringify(toolResponsePayload),
           });
         }
       } else {
         finalAssistantMessage = responseMessage.content ?? '';
 
-        // Stream tokens to frontend
         const chunkSize = 8;
         for (let i = 0; i < finalAssistantMessage.length; i += chunkSize) {
           const delta = finalAssistantMessage.slice(i, i + chunkSize);

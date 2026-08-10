@@ -70,8 +70,12 @@ async function request<T>(
         body: body ? JSON.stringify(body) : undefined,
       });
     } else {
-      // Redirect to login
-      if (typeof window !== 'undefined') window.location.href = '/login';
+      // Redirect to login via SPA router
+      if (typeof window !== 'undefined') {
+        import('$app/navigation').then(({ goto }) => goto('/login')).catch(() => {
+          window.location.href = '/login';
+        });
+      }
       throw new Error('Session expired');
     }
   }
@@ -139,6 +143,14 @@ export const api = {
     delete: (id: string) => request<void>('DELETE', `/categories/${id}`),
   },
 
+  // Payment Methods
+  paymentMethods: {
+    list: () => request<PaymentMethod[]>('GET', '/payment-methods'),
+    create: (data: PaymentMethodInput) => request<PaymentMethod>('POST', '/payment-methods', data),
+    update: (id: string, data: Partial<PaymentMethodInput>) => request<PaymentMethod>('PUT', `/payment-methods/${id}`, data),
+    delete: (id: string) => request<void>('DELETE', `/payment-methods/${id}`),
+  },
+
   // Budgets
   budgets: {
     list: () => request<Budget[]>('GET', '/budgets'),
@@ -150,8 +162,10 @@ export const api = {
   // Analytics
   analytics: {
     summary: (period?: string) => request<AnalyticsSummary>('GET', `/analytics/summary${period ? `?period=${period}` : ''}`),
-    spendingByCategory: (params?: { period?: string; type?: string }) =>
+    spendingByCategory: (params?: { period?: string; type?: string; from?: string; to?: string; paymentMethodId?: string; tag?: string; search?: string }) =>
       request<SpendingByCategoryResponse>('GET', `/analytics/spending-by-category${params ? `?${new URLSearchParams(params as Record<string, string>)}` : ''}`),
+    spendingByPaymentMethod: (params?: { period?: string; type?: string; from?: string; to?: string; categoryId?: string; tag?: string; search?: string }) =>
+      request<SpendingByPaymentMethodResponse>('GET', `/analytics/spending-by-payment-method${params ? `?${new URLSearchParams(params as Record<string, string>)}` : ''}`),
     trends: (months?: number) => request<TrendData[]>('GET', `/analytics/trends${months ? `?months=${months}` : ''}`),
     insights: () => request<Insight[]>('GET', '/analytics/insights'),
     sankey: (period?: string) => request<SankeyData>('GET', `/analytics/cashflow-sankey${period ? `?period=${period}` : ''}`),
@@ -262,7 +276,6 @@ export const api = {
       const a = document.createElement('a');
       a.href = url;
       a.download = '';
-      // Set auth header via URL won't work for file download — use a fetch approach
       return fetch(url, { headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {} })
         .then(r => r.blob())
         .then(blob => {
@@ -312,6 +325,10 @@ export interface Transaction {
   categoryName?: string | null;
   categoryIcon?: string | null;
   categoryColor?: string | null;
+  paymentMethodId?: string | null;
+  paymentMethodName?: string | null;
+  paymentMethodIcon?: string | null;
+  paymentMethodColor?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -324,6 +341,7 @@ export interface TransactionInput {
   notes?: string;
   date: string;
   categoryId?: string | null;
+  paymentMethodId?: string | null;
   tags?: string[];
 }
 
@@ -332,6 +350,7 @@ export interface TransactionQuery {
   limit?: string;
   type?: string;
   categoryId?: string;
+  paymentMethodId?: string;
   from?: string;
   to?: string;
   search?: string;
@@ -361,6 +380,10 @@ export interface RecurringBill {
   categoryName?: string | null;
   categoryIcon?: string | null;
   categoryColor?: string | null;
+  paymentMethodId?: string | null;
+  paymentMethodName?: string | null;
+  paymentMethodIcon?: string | null;
+  paymentMethodColor?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -372,36 +395,10 @@ export interface BillInput {
   frequency: string;
   nextDueDate: string;
   categoryId?: string | null;
+  paymentMethodId?: string | null;
   notes?: string;
   isActive?: boolean;
   autoLog?: boolean;
-}
-
-export interface SankeyNode {
-  categoryId?: string | null;
-  name: string;
-  color: string;
-  amount: number;
-  percentage: number;
-  items?: Array<{
-    id: string;
-    type: 'income' | 'expense';
-    description: string;
-    amount: number;
-    currency: string;
-    date: string;
-    categoryName?: string;
-  }>;
-}
-
-export interface SankeyData {
-  period: string;
-  totalIncome: number;
-  totalExpenses: number;
-  netSavings: number;
-  sources: SankeyNode[];
-  destinations: SankeyNode[];
-  currency?: string;
 }
 
 export interface Category {
@@ -420,6 +417,22 @@ export interface CategoryInput {
   type?: 'expense' | 'income' | 'both';
 }
 
+export interface PaymentMethod {
+  id: string;
+  name: string;
+  icon: string;
+  color: string;
+  isDefault: boolean;
+  createdAt?: string;
+}
+
+export interface PaymentMethodInput {
+  name: string;
+  icon?: string;
+  color?: string;
+  isDefault?: boolean;
+}
+
 export interface Budget {
   id: string;
   name: string;
@@ -432,49 +445,65 @@ export interface Budget {
   categoryName?: string | null;
   categoryIcon?: string | null;
   categoryColor?: string | null;
-  spent: number;
-  remaining: number;
-  percentage: number;
+  spent?: number;
+  remaining?: number;
+  percentage?: number;
   createdAt: string;
+  updatedAt: string;
 }
 
 export interface BudgetInput {
   name: string;
   amount: number;
-  period?: string;
-  categoryId?: string | null;
+  period: string;
   startDate: string;
-  endDate?: string | null;
+  endDate?: string;
+  categoryId?: string | null;
   isActive?: boolean;
 }
 
 export interface AnalyticsSummary {
   period: string;
-  dateRange: { start: string; end: string };
-  totalIncome: number;
-  totalExpenses: number;
+  income: number;
+  expenses: number;
   netSavings: number;
   savingsRate: number;
   transactionCount: number;
-  upcomingBillsCount: number;
-  upcomingBillsTotal: number;
-  currency?: string;
+  currency: string;
 }
 
-export interface SpendingByCategory {
-  categoryId?: string | null;
-  categoryName?: string | null;
-  categoryIcon?: string | null;
-  categoryColor?: string | null;
+export interface CategorySpending {
+  categoryId: string | null;
+  categoryName: string | null;
   total: number;
   count: number;
   percentage: number;
 }
 
 export interface SpendingByCategoryResponse {
-  data: SpendingByCategory[];
+  period: string;
+  type: string;
+  grandTotal: number;
+  currency: string;
+  categories: CategorySpending[];
+}
+
+export interface PaymentMethodSpending {
+  paymentMethodId: string | null;
+  paymentMethodName: string;
+  paymentMethodColor: string;
+  paymentMethodIcon: string;
   total: number;
-  currency?: string;
+  count: number;
+  percentage: number;
+}
+
+export interface SpendingByPaymentMethodResponse {
+  period: string;
+  type: string;
+  total: number;
+  currency: string;
+  data: PaymentMethodSpending[];
 }
 
 export interface TrendData {
@@ -483,27 +512,80 @@ export interface TrendData {
   income: number;
   expenses: number;
   net: number;
-  currency?: string;
+  netSavings: number;
+  savingsRate: number;
+  currency: string;
+}
+
+export interface Insight {
+  id: string;
+  type: 'warning' | 'info' | 'success';
+  title: string;
+  description: string;
+}
+
+export interface SankeyNode {
+  name: string;
+  category?: string;
+}
+
+export interface SankeyLink {
+  source: number;
+  target: number;
+  value: number;
+}
+
+export interface SankeyData {
+  nodes: SankeyNode[];
+  links: SankeyLink[];
+  currency: string;
 }
 
 export interface DailyData {
   date: string;
   income: number;
   expenses: number;
+  net: number;
 }
 
-export interface Insight {
-  type: 'positive' | 'warning' | 'info';
-  title: string;
+export interface TaxReport {
+  year: number;
+  grossIncome: number;
+  totalExpenses: number;
+  totalDeductible: number;
+  estimatedTaxableIncome: number;
+  deductibleItemCount: number;
+  currency: string;
+}
+
+export interface AiChatResponse {
+  conversationId: string;
   message: string;
-  value: number;
+  toolCalls?: any[];
+  role: 'assistant';
+}
+
+export interface AiConversation {
+  id: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AiConversationDetail {
+  id: string;
+  title: string;
+  messages: Array<{ role: 'user' | 'assistant'; content: string; toolCalls?: any[] }>;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface Settings {
   id: string;
+  userId: string;
   currency: string;
   locale: string;
-  theme: 'dark' | 'light' | 'system';
+  theme: 'dark' | 'light';
   aiProvider?: string | null;
   aiEndpoint?: string | null;
   aiModel?: string | null;
@@ -517,11 +599,11 @@ export interface Settings {
 export interface SettingsInput {
   currency?: string;
   locale?: string;
-  theme?: 'dark' | 'light' | 'system';
-  aiProvider?: string | null;
-  aiEndpoint?: string | null;
-  aiModel?: string | null;
-  aiApiKey?: string | null;
+  theme?: 'dark' | 'light';
+  aiProvider?: string;
+  aiEndpoint?: string;
+  aiModel?: string;
+  aiApiKey?: string;
   timezone?: string;
   firstDayOfWeek?: number;
   notificationsEnabled?: boolean;
@@ -534,9 +616,11 @@ export interface ApiKey {
   createdAt: string;
 }
 
-export interface ApiKeyCreated extends ApiKey {
+export interface ApiKeyCreated {
+  id: string;
+  name: string;
   key: string;
-  warning: string;
+  createdAt: string;
 }
 
 export interface Webhook {
@@ -544,79 +628,16 @@ export interface Webhook {
   name: string;
   url: string;
   events: string[];
+  secret?: string | null;
   isActive: boolean;
   lastTriggeredAt?: string | null;
   createdAt: string;
-  secret?: string;
 }
 
 export interface WebhookInput {
   name: string;
   url: string;
   events: string[];
+  secret?: string;
   isActive?: boolean;
-}
-
-export interface AiChatResponse {
-  conversationId: string;
-  message: string;
-  role: 'assistant';
-}
-
-export interface AiConversation {
-  id: string;
-  title: string;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface AiConversationDetail extends AiConversation {
-  messages: Array<{ role: 'user' | 'assistant'; content: string }>;
-}
-
-export interface TaxReport {
-  year: number;
-  taxpayer: {
-    name: string;
-    email: string;
-    ssn_tin: string | null;
-    lhdn_no_cukai: string | null;
-    businessName: string;
-    accountingMethod: string;
-  };
-  grossIncome: number;
-  totalExpenses: number;
-  totalDeductible: number;
-  netTaxableIncome: number;
-  deductibleItemCount: number;
-  irsScheduleC: {
-    formName: string;
-    formTitle: string;
-    department: string;
-    grossReceipts: number;
-    totalDeductions: number;
-    netProfitLoss: number;
-    categories: Record<string, number>;
-  };
-  lhdnFormB: {
-    formName: string;
-    formTitle: string;
-    department: string;
-    aggregateIncome: number;
-    personalRelief: number;
-    totalItemizedReliefs: number;
-    totalReliefsClaimed: number;
-    chargeableIncome: number;
-    reliefCategories: Record<string, number>;
-  };
-  deductibleTransactions: Array<{
-    id: string;
-    date: string;
-    description: string;
-    amount: number;
-    type: string;
-    categoryName: string | null;
-    irsCategory: string;
-    lhdnRelief: string;
-  }>;
 }

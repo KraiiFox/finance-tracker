@@ -8,7 +8,7 @@ import { now } from '../utils/helpers.js';
 const SettingsSchema = z.object({
   currency: z.string().min(1).max(10).optional(),
   locale: z.string().optional(),
-  theme: z.enum(['dark', 'light', 'system']).optional(),
+  theme: z.enum(['dark', 'light']).optional(),
   aiProvider: z.string().optional().nullable(),
   aiEndpoint: z.string().url().optional().nullable(),
   aiModel: z.string().optional().nullable(),

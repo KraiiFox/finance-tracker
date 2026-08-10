@@ -7,12 +7,51 @@
   import { api, setAccessToken } from '$lib/api/client';
   import Toaster from '$lib/components/ui/Toaster.svelte';
   import { initFx } from '$lib/components/ui/nativeFx';
+  import { goto } from '$app/navigation';
 
   let { children } = $props();
 
   onMount(async () => {
     initFx();
     registerSW({ immediate: true });
+
+    // iOS PWA Standalone link navigation fix:
+    // Intercept internal link clicks when running in standalone mode to prevent
+    // Mobile Safari from displaying Safari URL/navigation bars or exiting standalone mode.
+    const handleStandaloneClick = (e: MouseEvent) => {
+      const isStandalone =
+        (typeof window !== 'undefined' && (window.navigator as any).standalone) ||
+        (typeof window !== 'undefined' && window.matchMedia('(display-mode: standalone)').matches);
+
+      if (!isStandalone) return;
+
+      const target = e.target as HTMLElement | null;
+      const anchor = target?.closest('a');
+      if (!anchor) return;
+
+      const href = anchor.getAttribute('href');
+      const targetAttr = anchor.getAttribute('target');
+      const rel = anchor.getAttribute('rel');
+      const download = anchor.hasAttribute('download');
+
+      if (
+        href &&
+        !href.startsWith('http://') &&
+        !href.startsWith('https://') &&
+        !href.startsWith('mailto:') &&
+        !href.startsWith('tel:') &&
+        !href.startsWith('#') &&
+        targetAttr !== '_blank' &&
+        rel !== 'external' &&
+        !download
+      ) {
+        e.preventDefault();
+        goto(href);
+      }
+    };
+
+    window.addEventListener('click', handleStandaloneClick);
+
     // If token exists in localStorage, initialize in-memory access token immediately
     const savedToken = typeof window !== 'undefined' ? localStorage.getItem('ft_token') : null;
     if (savedToken) {
@@ -42,6 +81,10 @@
         auth.setUser(null, null);
       }
     }
+
+    return () => {
+      window.removeEventListener('click', handleStandaloneClick);
+    };
   });
 </script>
 

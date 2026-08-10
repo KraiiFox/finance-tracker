@@ -2,17 +2,33 @@
   import MarkdownRenderer from './MarkdownRenderer.svelte';
   import AIToolWidget, { type ToolCallItem } from './AIToolWidget.svelte';
 
-  let { content = '', toolCalls = [] } = $props<{ content: string; toolCalls?: ToolCallItem[] }>();
+  let { content = '', toolCalls = [] } = $props<{ content: string; toolCalls?: (ToolCallItem & { cardId?: string })[] }>();
 
-  // Parse content and interleave [CARD:x] placeholders with toolCalls
+  // Map cardId -> toolCall item
+  let toolMap = $derived.by(() => {
+    const map = new Map<string, ToolCallItem>();
+    if (!toolCalls) return map;
+    toolCalls.forEach((tc, idx) => {
+      if (tc.cardId) {
+        map.set(tc.cardId, tc);
+      }
+      if (tc.result?.cardId) {
+        map.set(tc.result.cardId, tc);
+      }
+      map.set(`card_${idx}`, tc);
+    });
+    return map;
+  });
+
+  // Interleave [CARD:id] tags with markdown text
   let segments = $derived.by(() => {
+    if (!content) return [];
     if (!toolCalls || toolCalls.length === 0) {
       return [{ type: 'text' as const, text: content }];
     }
 
-    const regex = /\[CARD:(\d+)\]/gi;
+    const regex = /\[CARD:([\w_-]+)\]/gi;
     const result: Array<{ type: 'text'; text: string } | { type: 'card'; toolCall: ToolCallItem }> = [];
-    const usedIndices = new Set<number>();
     let lastIndex = 0;
     let match: RegExpExecArray | null;
 
@@ -22,10 +38,10 @@
         result.push({ type: 'text', text: textBefore });
       }
 
-      const cardIdx = parseInt(match[1], 10);
-      if (toolCalls[cardIdx]) {
-        result.push({ type: 'card', toolCall: toolCalls[cardIdx] });
-        usedIndices.add(cardIdx);
+      const id = match[1];
+      const foundCall = toolMap.get(id);
+      if (foundCall) {
+        result.push({ type: 'card', toolCall: foundCall });
       }
       lastIndex = regex.lastIndex;
     }
@@ -53,6 +69,6 @@
   .inline-message {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 12px;
   }
 </style>

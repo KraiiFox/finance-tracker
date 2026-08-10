@@ -38,63 +38,88 @@
     }
   });
 
-  // Swipe down on the mobile sheet handle to dismiss.
+  // Swipe down anywhere on the mobile sheet (when scroll is at top) to dismiss.
   let sheetEl: HTMLDivElement | undefined = $state();
   let overlayEl: HTMLDivElement | undefined = $state();
+  let modalBodyEl: HTMLDivElement | undefined = $state();
+
   let dragging = false;
   let startY = 0;
+  let startX = 0;
   let dragY = 0;
   let lastDY = 0;
   let lastT = 0;
   let velocity = 0;
+  let initialScrollTop = 0;
 
   function isMobile() {
     return typeof window !== 'undefined' && window.innerWidth <= 768;
   }
 
-  function onDragStart(e: PointerEvent) {
+  function onTouchStart(e: TouchEvent) {
     if (!isMobile()) return;
-    dragging = true;
-    startY = e.clientY;
+    if (e.touches.length > 1) return;
+    const t = e.touches[0];
+    startY = t.clientY;
+    startX = t.clientX;
     dragY = 0;
     lastDY = 0;
     velocity = 0;
     lastT = performance.now();
-    // Kill the intro keyframe so the inline transform takes over mid-pull.
-    if (sheetEl) sheetEl.style.animation = 'none';
-    if (overlayEl) overlayEl.style.animation = 'none';
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    initialScrollTop = modalBodyEl?.scrollTop ?? sheetEl?.scrollTop ?? 0;
+    dragging = false;
   }
 
-  function onDragMove(e: PointerEvent) {
-    if (!dragging || !sheetEl) return;
-    const now = performance.now();
-    velocity = (e.clientY - startY - lastDY) / Math.max(now - lastT, 1);
-    lastT = now;
-    lastDY = e.clientY - startY;
+  function onTouchMove(e: TouchEvent) {
+    if (!isMobile() || !sheetEl) return;
+    const t = e.touches[0];
+    const dy = t.clientY - startY;
+    const dx = t.clientX - startX;
+    const currentScroll = modalBodyEl?.scrollTop ?? sheetEl?.scrollTop ?? 0;
 
-    const raw = Math.max(0, e.clientY - startY);
-    // Rubber-band resistance beyond ~140px
-    dragY = raw < 140 ? raw : 140 + (raw - 140) * 0.3;
-    (e.currentTarget as Element | null)?.setPointerCapture?.(e.pointerId);
-    sheetEl.style.transition = 'none';
-    sheetEl.style.transform = `translateY(${dragY}px)`;
-    sheetEl.style.opacity = String(Math.max(1 - dragY / 520, 0.55));
+    if (!dragging) {
+      if (initialScrollTop <= 0 && currentScroll <= 0 && dy > 4 && Math.abs(dy) > Math.abs(dx) * 1.1) {
+        dragging = true;
+        if (sheetEl) sheetEl.style.animation = 'none';
+        if (overlayEl) overlayEl.style.animation = 'none';
+      } else {
+        return;
+      }
+    }
+
+    if (dragging) {
+      if (e.cancelable) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+      if (modalBodyEl) modalBodyEl.scrollTop = 0;
+      if (sheetEl) sheetEl.scrollTop = 0;
+
+      const now = performance.now();
+      velocity = (dy - lastDY) / Math.max(now - lastT, 1);
+      lastT = now;
+      lastDY = dy;
+
+      const raw = Math.max(0, dy);
+      dragY = raw < 140 ? raw : 140 + (raw - 140) * 0.3;
+
+      sheetEl.style.transition = 'none';
+      sheetEl.style.transform = `translateY(${dragY}px)`;
+      sheetEl.style.opacity = String(Math.max(1 - dragY / 520, 0.55));
+    }
   }
 
-  function onDragEnd() {
+  function onTouchEnd() {
     if (!dragging) return;
     dragging = false;
 
-    const shouldClose = dragY > 96 || (velocity > 0.5 && dragY > 24);
+    const shouldClose = dragY > 80 || (velocity > 0.35 && dragY > 15);
 
     if (shouldClose) {
-      // Slide the sheet the rest of the way off-screen, fade the overlay,
-      // then unmount — no reset-to-open frame, so no flash.
       dragClosing = true;
       vibrate(10);
       if (sheetEl) {
-        sheetEl.style.transition = 'transform 220ms var(--ease-ios)';
+        sheetEl.style.transition = 'transform 220ms var(--ease-ios), opacity 200ms ease';
         sheetEl.style.transform = 'translateY(calc(100% + 40px))';
         sheetEl.style.opacity = '0';
       }
@@ -109,7 +134,6 @@
         dragClosing = false;
       }, 200);
     } else {
-      // Spring back into place.
       if (sheetEl) {
         sheetEl.style.transition = 'transform 280ms var(--ease-ios), opacity 280ms var(--ease-ios)';
         sheetEl.style.transform = '';
@@ -153,19 +177,21 @@
       aria-modal="true"
       aria-labelledby="modal-title-heading"
       style="max-width: {maxWidths[size]}"
+      ontouchstart={onTouchStart}
+      ontouchmove={onTouchMove}
+      ontouchend={onTouchEnd}
+      ontouchcancel={onTouchEnd}
     >
       <div
-        class="mobile-sheet-handle"
+        class="mobile-sheet-handle-wrapper"
         role="button"
-        aria-label="Close"
+        aria-label="Drag down to close"
         tabindex="0"
-        onpointerdown={onDragStart}
-        onpointermove={onDragMove}
-        onpointerup={onDragEnd}
-        onpointercancel={onDragEnd}
         onkeydown={(e) => e.key === 'Enter' && onclose?.()}
         onclick={(e) => e.stopPropagation()}
-      ></div>
+      >
+        <div class="mobile-sheet-handle"></div>
+      </div>
       <div class="modal-header">
         <h3 id="modal-title-heading">{title}</h3>
         {#if onclose}
@@ -176,7 +202,7 @@
           </button>
         {/if}
       </div>
-      <div class="modal-body">
+      <div class="modal-body" bind:this={modalBodyEl}>
         {@render children()}
       </div>
       {#if footer}
@@ -187,6 +213,10 @@
 {/if}
 
 <style>
+  .mobile-sheet-handle-wrapper {
+    display: none;
+  }
+
   .mobile-sheet-handle {
     display: none;
   }
@@ -210,17 +240,24 @@
   }
 
   @media (max-width: 768px) {
+    .mobile-sheet-handle-wrapper {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 100%;
+      padding: 4px 0 10px 0;
+      cursor: grab;
+      touch-action: none;
+    }
+
     .mobile-sheet-handle {
       display: block;
       width: 56px;
       height: 5px;
       background: var(--color-border-strong);
       border-radius: 3px;
-      margin: 0 auto 10px auto;
-      touch-action: none;
-      cursor: ns-resize;
     }
-    .mobile-sheet-handle:active { background: var(--color-text-muted); }
+    .mobile-sheet-handle-wrapper:active .mobile-sheet-handle { background: var(--color-text-muted); }
 
     .modal-body {
       overflow-y: auto;

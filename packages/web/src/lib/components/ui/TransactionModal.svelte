@@ -4,7 +4,7 @@
   import LoadingSpinner from './LoadingSpinner.svelte';
   import TagInput from './TagInput.svelte';
   import { api } from '$lib/api/client';
-  import type { Category, Transaction, RecurringBill } from '$lib/api/client';
+  import type { Category, Transaction, RecurringBill, PaymentMethod } from '$lib/api/client';
   import { toasts, settings as settingsStore } from '$lib/stores';
   import { categoryIconEmoji } from './categoryIcons';
 
@@ -34,6 +34,7 @@
   let currency = $state('USD');
   let description = $state('');
   let categoryId = $state('');
+  let paymentMethodId = $state('');
   let date = $state(new Date().toISOString().slice(0, 10));
   let frequency = $state('monthly');
   let autoLog = $state(false);
@@ -43,19 +44,24 @@
 
   let saving = $state(false);
   let categories = $state<Category[]>([]);
-  let loadingCategories = $state(false);
+  let paymentMethodsList = $state<PaymentMethod[]>([]);
+  let loadingData = $state(false);
 
   let isEditing = $derived(!!(transactionToEdit || billToEdit));
 
-  async function fetchCategories() {
-    if (categories.length > 0) return;
+  async function fetchData() {
     try {
-      loadingCategories = true;
-      categories = await api.categories.list();
+      loadingData = true;
+      const [cats, pms] = await Promise.all([
+        categories.length === 0 ? api.categories.list() : Promise.resolve(categories),
+        api.paymentMethods.list().catch(() => []),
+      ]);
+      categories = cats;
+      paymentMethodsList = pms;
     } catch {
       // fallback
     } finally {
-      loadingCategories = false;
+      loadingData = false;
     }
   }
   function getCategoryEmoji(cat: Category): string {
@@ -68,7 +74,7 @@
   $effect(() => {
     if (open && !wasOpen) {
       wasOpen = true;
-      fetchCategories();
+      fetchData();
       if (transactionToEdit) {
         activeTab = 'transaction';
         type = transactionToEdit.type;
@@ -77,6 +83,7 @@
         description = transactionToEdit.description;
         date = transactionToEdit.date;
         categoryId = transactionToEdit.categoryId ?? '';
+        paymentMethodId = transactionToEdit.paymentMethodId ?? '';
         notes = transactionToEdit.notes ?? '';
         tags = transactionToEdit.tags ? [...transactionToEdit.tags] : [];
         showMoreDetails = !!(transactionToEdit.notes || (transactionToEdit.tags && transactionToEdit.tags.length > 0));
@@ -90,6 +97,7 @@
         frequency = billToEdit.frequency;
         autoLog = billToEdit.autoLog ?? false;
         categoryId = billToEdit.categoryId ?? '';
+        paymentMethodId = billToEdit.paymentMethodId ?? '';
         notes = billToEdit.notes ?? '';
         tags = [];
         showMoreDetails = !!billToEdit.notes;
@@ -103,6 +111,7 @@
         frequency = 'monthly';
         autoLog = false;
         categoryId = '';
+        paymentMethodId = '';
         notes = '';
         tags = [];
         showMoreDetails = false;
@@ -138,6 +147,7 @@
           description: description.trim(),
           date,
           categoryId: categoryId || null,
+          paymentMethodId: paymentMethodId || null,
           notes: notes.trim() || undefined,
           tags,
         };
@@ -157,6 +167,7 @@
           frequency: frequency as any,
           nextDueDate: date,
           categoryId: categoryId || null,
+          paymentMethodId: paymentMethodId || null,
           notes: notes.trim() || undefined,
           isActive: true,
           autoLog,
@@ -311,14 +322,13 @@
         </div>
 
         <div class="form-group">
-          <label class="form-label" for="tm-currency">Currency Code</label>
-          <input
-            id="tm-currency"
-            type="text"
-            class="form-input font-mono"
-            placeholder="USD, MYR, EUR"
-            bind:value={currency}
-          />
+          <label class="form-label" for="tm-payment-method">Payment Method (Optional)</label>
+          <select id="tm-payment-method" class="form-input" bind:value={paymentMethodId}>
+            <option value="">None / Not specified</option>
+            {#each paymentMethodsList as pm}
+              <option value={pm.id}>{pm.name}</option>
+            {/each}
+          </select>
         </div>
       </div>
 

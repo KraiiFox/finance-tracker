@@ -321,7 +321,11 @@ a, button, .tab, .pill-btn, .bottom-nav-item, .nav-item,
   /* Cards feel inset-native: tighter edges, gentler radius */
   .page { padding: 14px 14px calc(18px + var(--safe-bottom)) 14px; }
 
-  .page-header h1 { font-size: 1.5rem; }
+  /* Mobile top header bar displays section title — hide redundant page h1 on mobile */
+  .page-header h1,
+  .page-title h1 {
+    display: none !important;
+  }
 
   /* Page transitions — native "push" feel */
   .page { animation: pagePush 320ms var(--ease-ios) both; }
@@ -359,7 +363,7 @@ a, button, .tab, .pill-btn, .bottom-nav-item, .nav-item,
 
   /* Make content breathe under the fixed top bar */
   .mobile-top-bar {
-    height: var(--native-top-h);
+    height: var(--native-topbar-h);
   }
 
   /* Native notification style toasts */

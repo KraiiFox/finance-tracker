@@ -1,7 +1,7 @@
 import { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { db } from '../db/index.js';
-import { transactions, categories, settings } from '../db/schema.js';
+import { transactions, categories, paymentMethods, settings } from '../db/schema.js';
 import { eq, and, desc, gte, lte, like, sql } from 'drizzle-orm';
 import { generateId, now } from '../utils/helpers.js';
 import { triggerWebhooks } from '../services/webhooks.js';
@@ -14,6 +14,7 @@ const TransactionSchema = z.object({
   notes: z.string().max(2000).optional(),
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}/),
   categoryId: z.string().optional().nullable(),
+  paymentMethodId: z.string().optional().nullable(),
   tags: z.array(z.string()).default([]),
 });
 
@@ -25,6 +26,7 @@ const transactionRoutes: FastifyPluginAsync = async (fastify) => {
       limit: z.coerce.number().min(1).max(200).default(50),
       type: z.enum(['income', 'expense']).optional(),
       categoryId: z.string().optional(),
+      paymentMethodId: z.string().optional(),
       from: z.string().optional(),
       to: z.string().optional(),
       search: z.string().optional(),
@@ -37,6 +39,7 @@ const transactionRoutes: FastifyPluginAsync = async (fastify) => {
     const conditions = [eq(transactions.userId, request.userId)];
     if (query.type) conditions.push(eq(transactions.type, query.type));
     if (query.categoryId) conditions.push(eq(transactions.categoryId, query.categoryId));
+    if (query.paymentMethodId) conditions.push(eq(transactions.paymentMethodId, query.paymentMethodId));
     if (query.from) conditions.push(gte(transactions.date, query.from));
     if (query.to) conditions.push(lte(transactions.date, query.to));
     if (query.search) conditions.push(like(transactions.description, `%${query.search}%`));
@@ -65,11 +68,16 @@ const transactionRoutes: FastifyPluginAsync = async (fastify) => {
         categoryName: categories.name,
         categoryIcon: categories.icon,
         categoryColor: categories.color,
+        paymentMethodId: transactions.paymentMethodId,
+        paymentMethodName: paymentMethods.name,
+        paymentMethodIcon: paymentMethods.icon,
+        paymentMethodColor: paymentMethods.color,
         createdAt: transactions.createdAt,
         updatedAt: transactions.updatedAt,
       })
         .from(transactions)
         .leftJoin(categories, eq(transactions.categoryId, categories.id))
+        .leftJoin(paymentMethods, eq(transactions.paymentMethodId, paymentMethods.id))
         .where(and(...conditions))
         .orderBy(...orderByClause)
         .limit(query.limit)
@@ -124,9 +132,29 @@ const transactionRoutes: FastifyPluginAsync = async (fastify) => {
   // GET /api/transactions/:id
   fastify.get('/:id', async (request, reply) => {
     const { id } = request.params as { id: string };
-    const row = db.select().from(transactions)
+    const row = db.select({
+      id: transactions.id,
+      userId: transactions.userId,
+      categoryId: transactions.categoryId,
+      paymentMethodId: transactions.paymentMethodId,
+      type: transactions.type,
+      amount: transactions.amount,
+      currency: transactions.currency,
+      description: transactions.description,
+      notes: transactions.notes,
+      date: transactions.date,
+      tags: transactions.tags,
+      createdAt: transactions.createdAt,
+      updatedAt: transactions.updatedAt,
+      paymentMethodName: paymentMethods.name,
+      paymentMethodIcon: paymentMethods.icon,
+      paymentMethodColor: paymentMethods.color,
+    })
+      .from(transactions)
+      .leftJoin(paymentMethods, eq(transactions.paymentMethodId, paymentMethods.id))
       .where(and(eq(transactions.id, id), eq(transactions.userId, request.userId)))
       .get();
+
     if (!row) return reply.code(404).send({ error: 'Not found' });
     return reply.send({ ...row, tags: JSON.parse(row.tags as string) });
   });

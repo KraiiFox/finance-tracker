@@ -147,7 +147,7 @@ export function formatCurrency(amount: number, curr?: string, loc?: string): str
   const nativeCurr = curr || targetCurr;
   const l = loc ?? get(locale);
 
-  let finalAmount = amount;
+  let finalAmount = Number.isNaN(amount) || amount == null ? 0 : amount;
   let finalCurr = nativeCurr;
 
   if (isAuto && nativeCurr && nativeCurr !== targetCurr) {

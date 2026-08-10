@@ -3,6 +3,7 @@
   import Sidebar from './Sidebar.svelte';
   import CommandPalette from '$lib/components/ui/CommandPalette.svelte';
   import { vibrate } from '$lib/components/ui/nativeFx';
+  import { invalidateAll } from '$app/navigation';
 
   let { children } = $props();
 
@@ -97,11 +98,19 @@
       if (pull >= THRESHOLD) {
         refreshing = true;
         vibrate([18, 40, 12]);
-        setTimeout(() => {
-          if (typeof window !== 'undefined') window.location.reload();
+        setTimeout(async () => {
+          try {
+            await invalidateAll();
+          } catch {
+            if (typeof window !== 'undefined') window.location.reload();
+          } finally {
+            refreshing = false;
+            pull = 0;
+          }
         }, 480);
+      } else {
+        pull = 0;
       }
-      pull = 0;
     }
     touching = false;
     atTop = false;
@@ -238,8 +247,8 @@
 
     .main-content {
       position: fixed;
-      top: 56px;
-      bottom: calc(62px + env(safe-area-inset-bottom, 0px));
+      top: var(--native-topbar-h);
+      bottom: var(--native-navbar-h);
       left: 0;
       right: 0;
       width: 100%;

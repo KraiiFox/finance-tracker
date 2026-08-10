@@ -1,8 +1,8 @@
 import { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { db } from '../db/index.js';
-import { transactions, categories, recurringBills, budgets, users, settings } from '../db/schema.js';
-import { eq, and, gte, lte, sql, desc } from 'drizzle-orm';
+import { transactions, categories, paymentMethods, recurringBills, budgets, users, settings } from '../db/schema.js';
+import { eq, and, gte, lte, sql, desc, like } from 'drizzle-orm';
 import { startOfPeriod, endOfPeriod } from '../utils/helpers.js';
 import { getUserCurrency, sumIntoCurrency, convertAmount } from '../services/currency.js';
 
@@ -80,12 +80,34 @@ const analyticsRoutes: FastifyPluginAsync = async (fastify) => {
   // GET /api/analytics/spending-by-category
   fastify.get('/spending-by-category', async (request, reply) => {
     const query = z.object({
-      period: z.enum(['weekly', 'monthly', 'quarterly', 'yearly']).default('monthly'),
+      period: z.enum(['weekly', 'monthly', 'quarterly', 'yearly', 'all']).default('monthly'),
+      from: z.string().optional(),
+      to: z.string().optional(),
       type: z.enum(['income', 'expense']).default('expense'),
+      paymentMethodId: z.string().optional(),
+      tag: z.string().optional(),
+      search: z.string().optional(),
     }).parse(request.query);
 
-    const start = startOfPeriod(query.period).toISOString().slice(0, 10);
-    const end = endOfPeriod(query.period).toISOString().slice(0, 10);
+    let start = query.from;
+    let end = query.to;
+
+    if (!start || !end) {
+      if (query.period !== 'all') {
+        start = startOfPeriod(query.period).toISOString().slice(0, 10);
+        end = endOfPeriod(query.period).toISOString().slice(0, 10);
+      }
+    }
+
+    const conditions = [
+      eq(transactions.userId, request.userId),
+      eq(transactions.type, query.type),
+    ];
+    if (start) conditions.push(gte(transactions.date, start));
+    if (end) conditions.push(lte(transactions.date, end));
+    if (query.paymentMethodId) conditions.push(eq(transactions.paymentMethodId, query.paymentMethodId));
+    if (query.tag) conditions.push(like(transactions.tags, `%"${query.tag}"%`));
+    if (query.search) conditions.push(like(transactions.description, `%${query.search}%`));
 
     const rawRows = db.select({
       categoryId: transactions.categoryId,
@@ -97,12 +119,7 @@ const analyticsRoutes: FastifyPluginAsync = async (fastify) => {
     })
       .from(transactions)
       .leftJoin(categories, eq(transactions.categoryId, categories.id))
-      .where(and(
-        eq(transactions.userId, request.userId),
-        eq(transactions.type, query.type),
-        gte(transactions.date, start),
-        lte(transactions.date, end),
-      ))
+      .where(and(...conditions))
       .all();
 
     const userCurrency = await getUserCurrency(request.userId);
@@ -131,6 +148,92 @@ const analyticsRoutes: FastifyPluginAsync = async (fastify) => {
         categoryName: first?.categoryName ?? null,
         categoryIcon: first?.categoryIcon ?? null,
         categoryColor: first?.categoryColor ?? null,
+        total,
+        count: list.length,
+      });
+    }
+    rows.sort((a, b) => b.total - a.total);
+
+    const grandTotal = rows.reduce((s, r) => s + r.total, 0);
+    const enriched = rows.map(r => ({
+      ...r,
+      percentage: grandTotal > 0 ? Math.round((r.total / grandTotal) * 100) : 0,
+    }));
+
+    return reply.send({ data: enriched, total: grandTotal, currency: userCurrency });
+  });
+
+  // GET /api/analytics/spending-by-payment-method
+  fastify.get('/spending-by-payment-method', async (request, reply) => {
+    const query = z.object({
+      period: z.enum(['weekly', 'monthly', 'quarterly', 'yearly', 'all']).default('monthly'),
+      from: z.string().optional(),
+      to: z.string().optional(),
+      type: z.enum(['income', 'expense']).default('expense'),
+      categoryId: z.string().optional(),
+      tag: z.string().optional(),
+      search: z.string().optional(),
+    }).parse(request.query);
+
+    let start = query.from;
+    let end = query.to;
+
+    if (!start || !end) {
+      if (query.period !== 'all') {
+        start = startOfPeriod(query.period).toISOString().slice(0, 10);
+        end = endOfPeriod(query.period).toISOString().slice(0, 10);
+      }
+    }
+
+    const conditions = [
+      eq(transactions.userId, request.userId),
+      eq(transactions.type, query.type),
+    ];
+    if (start) conditions.push(gte(transactions.date, start));
+    if (end) conditions.push(lte(transactions.date, end));
+    if (query.categoryId) conditions.push(eq(transactions.categoryId, query.categoryId));
+    if (query.tag) conditions.push(like(transactions.tags, `%"${query.tag}"%`));
+    if (query.search) conditions.push(like(transactions.description, `%${query.search}%`));
+
+    const rawRows = db.select({
+      paymentMethodId: transactions.paymentMethodId,
+      paymentMethodName: paymentMethods.name,
+      paymentMethodColor: paymentMethods.color,
+      paymentMethodIcon: paymentMethods.icon,
+      amount: transactions.amount,
+      currency: transactions.currency,
+    })
+      .from(transactions)
+      .leftJoin(paymentMethods, eq(transactions.paymentMethodId, paymentMethods.id))
+      .where(and(...conditions))
+      .all();
+
+    const userCurrency = await getUserCurrency(request.userId);
+
+    const byPm = new Map<string | null, typeof rawRows>();
+    for (const r of rawRows) {
+      const key = r.paymentMethodId;
+      const list = byPm.get(key);
+      if (list) list.push(r);
+      else byPm.set(key, [r]);
+    }
+
+    const rows: Array<{
+      paymentMethodId: string | null;
+      paymentMethodName: string;
+      paymentMethodColor: string;
+      paymentMethodIcon: string;
+      total: number;
+      count: number;
+    }> = [];
+    for (const [pmId, list] of byPm.entries()) {
+      const first = list[0];
+      const total = await sumIntoCurrency(list, userCurrency);
+      rows.push({
+        paymentMethodId: pmId,
+        paymentMethodName: first?.paymentMethodName ?? 'Unspecified / Cash',
+        paymentMethodColor: first?.paymentMethodColor ?? '#6366F1',
+        paymentMethodIcon: first?.paymentMethodIcon ?? 'credit-card',
         total,
         count: list.length,
       });

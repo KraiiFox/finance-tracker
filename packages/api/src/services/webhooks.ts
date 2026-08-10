@@ -3,7 +3,7 @@ import { webhooks } from '../db/schema.js';
 import { eq, and } from 'drizzle-orm';
 import { signWebhookPayload, now } from '../utils/helpers.js';
 
-type WebhookEvent = 'transaction.created' | 'transaction.updated' | 'transaction.deleted' | 'bill.created' | 'bill.paid' | 'webhook.test';
+type WebhookEvent = 'transaction.created' | 'transaction.updated' | 'transaction.deleted' | 'bill.created' | 'bill.updated' | 'bill.deleted' | 'bill.paid' | 'webhook.test';
 
 export async function sendWebhook(
   hook: { id: string; url: string; secret?: string | null; isActive: boolean | number },

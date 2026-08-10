@@ -1,20 +1,51 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { page } from '$app/stores';
+  import { goto, invalidateAll } from '$app/navigation';
   import { api } from '$lib/api/client';
-  import type { Settings, ApiKey, Webhook, ApiKeyCreated, User } from '$lib/api/client';
+  import type { Settings, ApiKey, Webhook, ApiKeyCreated, User, PaymentMethod } from '$lib/api/client';
   import { auth, toasts, settings as settingsStore, autoConvert, activeTargetCurrency, exchangeRates } from '$lib/stores';
   import Modal from '$lib/components/ui/Modal.svelte';
   import ConfirmModal from '$lib/components/ui/ConfirmModal.svelte';
   import LoadingSpinner from '$lib/components/ui/LoadingSpinner.svelte';
 
-  let activeTab = $state<'profile' | 'security' | 'preferences' | 'ai' | 'apikeys' | 'webhooks' | 'export' | 'users'>('profile');
+  import PaymentMethodModal from '$lib/components/ui/PaymentMethodModal.svelte';
+
+  let activeTab = $state<'profile' | 'security' | 'preferences' | 'payment-methods' | 'ai' | 'apikeys' | 'webhooks' | 'export' | 'users'>('profile');
   $effect(() => {
     const tab = $page.url.searchParams.get('tab') as string | null;
-    const valid = ['profile', 'security', 'preferences', 'ai', 'apikeys', 'webhooks', 'export', 'users'];
+    const valid = ['profile', 'security', 'preferences', 'payment-methods', 'ai', 'apikeys', 'webhooks', 'export', 'users'];
     if (tab && valid.includes(tab)) activeTab = tab as typeof activeTab;
   });
   let initialLoading = $state(false);
+
+  // Payment Methods
+  let paymentMethodsList = $state<PaymentMethod[]>([]);
+  let showPmModal = $state(false);
+  let pmToEdit = $state<PaymentMethod | null>(null);
+  let pmToDelete = $state<PaymentMethod | null>(null);
+  let deletingPm = $state(false);
+
+  async function loadPaymentMethods() {
+    try {
+      paymentMethodsList = await api.paymentMethods.list();
+    } catch {}
+  }
+
+  async function confirmDeletePm() {
+    if (!pmToDelete) return;
+    deletingPm = true;
+    try {
+      await api.paymentMethods.delete(pmToDelete.id);
+      paymentMethodsList = paymentMethodsList.filter(p => p.id !== pmToDelete!.id);
+      toasts.success('Payment method deleted');
+      pmToDelete = null;
+    } catch (err: unknown) {
+      toasts.error('Failed to delete payment method', err instanceof Error ? err.message : '');
+    } finally {
+      deletingPm = false;
+    }
+  }
 
   // Export
   let exportFromDate = $state('');
@@ -244,10 +275,11 @@
     if (!currentSettings) initialLoading = true;
     try {
       const isAdmin = $auth.user?.role === 'admin';
-      const [s, keys, hooks, usersList, regSetting] = await Promise.all([
+      const [s, keys, hooks, pms, usersList, regSetting] = await Promise.all([
         api.settings.get(),
         api.apiKeys.list(),
         api.webhooks.list(),
+        api.paymentMethods.list(),
         isAdmin ? api.users.list() : Promise.resolve<User[]>([]),
         isAdmin ? api.users.getRegistration() : Promise.resolve({ allowRegistration: true }),
       ]);
@@ -267,6 +299,7 @@
 
       apiKeys = keys;
       webhooksList = hooks;
+      paymentMethodsList = pms;
       usersListState = usersList;
       allowRegistration = regSetting.allowRegistration;
     } catch (err: unknown) {
@@ -468,6 +501,10 @@
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" /></svg>
         Preferences
       </button>
+      <button type="button" class="settings-nav-item" class:active={activeTab === 'payment-methods'} onclick={() => activeTab = 'payment-methods'}>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="1" y="4" width="22" height="16" rx="2" ry="2"/><line x1="1" y1="10" x2="23" y2="10"/></svg>
+        Payment Methods
+      </button>
       <button type="button" class="settings-nav-item" class:active={activeTab === 'ai'} onclick={() => activeTab = 'ai'}>
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2a10 10 0 1 0 10 10H12V2z" /><path d="M12 2a10 10 0 0 1 10 10h-10V2z" /></svg>
         AI Integration
@@ -645,7 +682,55 @@
           </div>
         </div>
 
-        <!-- Panel 4: AI Integration -->
+        <!-- Panel: Payment Methods -->
+        <div style:display={activeTab === 'payment-methods' ? 'block' : 'none'}>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;">
+            <div>
+              <h3>Payment Methods</h3>
+              <p class="text-sm text-muted">Manage your payment methods (e.g. Cash, Chase Visa, PayPal, Apple Pay).</p>
+            </div>
+            <button type="button" class="btn btn-primary" onclick={() => { pmToEdit = null; showPmModal = true; }}>
+              + Add Payment Method
+            </button>
+          </div>
+
+          {#if paymentMethodsList.length === 0}
+            <div class="card p-6 text-center" style="margin-top:16px;background:var(--color-bg-elevated);border:1px solid var(--color-border);">
+              <p class="text-muted text-sm">No custom payment methods defined yet.</p>
+              <button type="button" class="btn btn-secondary text-sm" style="margin-top:12px;" onclick={() => { pmToEdit = null; showPmModal = true; }}>
+                Create your first payment method
+              </button>
+            </div>
+          {:else}
+            <div style="display:grid;grid-template-columns:repeat(auto-fill, minmax(240px, 1fr));gap:12px;margin-top:16px;">
+              {#each paymentMethodsList as pm}
+                <div class="card p-4" style="display:flex;align-items:center;justify-content:space-between;background:var(--color-bg-elevated);border:1px solid var(--color-border);">
+                  <div style="display:flex;align-items:center;gap:10px;">
+                    <div style="width:14px;height:14px;border-radius:50%;background:{pm.color};"></div>
+                    <div>
+                      <div style="font-weight:600;font-size:0.95rem;display:flex;align-items:center;gap:6px;">
+                        {pm.name}
+                        {#if pm.isDefault}
+                          <span style="font-size:0.7rem;padding:2px 6px;background:var(--color-accent);color:#fff;border-radius:4px;">Default</span>
+                        {/if}
+                      </div>
+                    </div>
+                  </div>
+                  <div style="display:flex;gap:4px;">
+                    <button type="button" class="btn btn-ghost btn-icon-sm" title="Edit" aria-label="Edit" onclick={() => { pmToEdit = pm; showPmModal = true; }}>
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" /><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" /></svg>
+                    </button>
+                    <button type="button" class="btn btn-ghost btn-icon-sm text-expense" title="Delete" aria-label="Delete" onclick={() => pmToDelete = pm}>
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></svg>
+                    </button>
+                  </div>
+                </div>
+              {/each}
+            </div>
+          {/if}
+        </div>
+
+        <!-- Panel: AI Integration -->
         <div style:display={activeTab === 'ai' ? 'block' : 'none'}>
           <h3>AI Assistant Integration</h3>
           <p class="text-sm text-muted" style="margin-bottom:20px;">Configure your OpenAI, Anthropic, or custom LLM endpoint and API Key for natural language financial management.</p>
@@ -820,23 +905,22 @@
         </div>
       <!-- Panel 8: Users (admin only) -->
         <div style:display={activeTab === 'users' ? 'block' : 'none'}>
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:20px;gap:16px;flex-wrap:wrap;">
+          <div class="users-header-row">
             <div>
               <h3>Users & Access</h3>
               <p class="text-sm text-muted">Create accounts, assign roles, enable or disable sign-ups.</p>
             </div>
-            <div style="display:flex;gap:10px;">
-              <button type="button" class="btn btn-primary btn-sm" onclick={() => showUserModal = true}>
-                Add User
-              </button>
-            </div>
+            <button type="button" class="btn btn-primary btn-sm add-user-btn" onclick={() => showUserModal = true}>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              Add User
+            </button>
           </div>
 
-          <div class="flex-col gap-3" style="margin-bottom:16px;">
+          <div class="flex-col gap-3" style="margin-bottom:20px;">
             <div class="registration-row card-sm">
-              <div>
+              <div style="flex:1;">
                 <div class="font-semibold text-sm">Public registration</div>
-                <div class="text-xs text-muted">
+                <div class="text-xs text-muted" style="margin-top:2px;">
                   {allowRegistration
                     ? 'Anyone can create an account from the sign-up page.'
                     : 'Sign-ups are closed — accounts are created by an administrator.'}
@@ -856,9 +940,10 @@
           </div>
 
           {#if usersListState.length === 0}
-            <p class="text-sm text-muted">No users found.</p>
+            <div class="text-sm text-muted p-4 text-center">No user accounts found.</div>
           {:else}
-            <div class="table-wrapper">
+            <!-- Desktop Table View -->
+            <div class="desktop-users-table table-wrapper">
               <table class="table">
                 <thead>
                   <tr>
@@ -893,7 +978,7 @@
                             onclick={() => { userToResetPw = u; resetPw = ''; }}>
                             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.778-7.778zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4" /></svg>
                           </button>
-                          <button type="button" class="btn btn-ghost btn-icon-sm" title="Delete user"
+                          <button type="button" class="btn btn-ghost btn-icon-sm text-expense" title="Delete user"
                             onclick={() => userToDelete = u}>
                             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
                           </button>
@@ -904,12 +989,115 @@
                 </tbody>
               </table>
             </div>
+
+            <!-- Mobile Card View -->
+            <div class="mobile-users-cards">
+              {#each usersListState as u}
+                <div class="mobile-user-card">
+                  <div class="user-card-top">
+                    <div class="user-avatar-badge" class:is-admin={u.role === 'admin'}>
+                      {u.displayName ? u.displayName[0].toUpperCase() : 'U'}
+                    </div>
+                    <div class="user-card-info min-w-0">
+                      <div class="user-card-name-row">
+                        <span class="user-card-name truncate">{u.displayName}</span>
+                        {#if u.id === $auth.user?.id}
+                          <span class="badge-subtle">You</span>
+                        {/if}
+                      </div>
+                      <div class="user-card-handle text-muted truncate">@{u.username}</div>
+                    </div>
+                    <div class="user-card-status">
+                      <span class="badge" class:bad-admin={u.role === 'admin'}>
+                        {u.role === 'admin' ? 'Admin' : 'User'}
+                      </span>
+                      <span class="status-indicator" class:active={u.isActive}>
+                        <span class="status-dot"></span>
+                        {u.isActive ? 'Active' : 'Disabled'}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div class="user-card-meta text-xs text-muted">
+                    <span>Joined {u.createdAt ? new Date(u.createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : '—'}</span>
+                  </div>
+
+                  <div class="user-card-actions">
+                    <button
+                      type="button"
+                      class="btn btn-secondary btn-sm user-act-btn"
+                      onclick={() => toggleUserRole(u)}
+                      disabled={updatingUserId === u.id || u.id === $auth.user?.id}
+                    >
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                      {u.role === 'admin' ? 'Revoke Admin' : 'Make Admin'}
+                    </button>
+
+                    <button
+                      type="button"
+                      class="btn btn-secondary btn-sm user-act-btn"
+                      onclick={() => toggleUserActive(u)}
+                      disabled={updatingUserId === u.id || u.id === $auth.user?.id}
+                    >
+                      {#if u.isActive}
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/></svg>
+                        Disable
+                      {:else}
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>
+                        Enable
+                      {/if}
+                    </button>
+
+                    <button
+                      type="button"
+                      class="btn btn-ghost btn-icon-sm"
+                      title="Reset password"
+                      aria-label="Reset password"
+                      onclick={() => { userToResetPw = u; resetPw = ''; }}
+                    >
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.778-7.778zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4" /></svg>
+                    </button>
+
+                    {#if u.id !== $auth.user?.id}
+                      <button
+                        type="button"
+                        class="btn btn-ghost btn-icon-sm text-expense"
+                        title="Delete user"
+                        aria-label="Delete user"
+                        onclick={() => userToDelete = u}
+                      >
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
+                      </button>
+                    {/if}
+                  </div>
+                </div>
+              {/each}
+            </div>
           {/if}
         </div>
       {/if}
     </div>
   </div>
 </div>
+
+<!-- Modal: Payment Method -->
+<PaymentMethodModal
+  open={showPmModal}
+  editingMethod={pmToEdit}
+  onclose={() => { showPmModal = false; pmToEdit = null; }}
+  onSuccess={() => loadPaymentMethods()}
+/>
+
+<ConfirmModal
+  open={!!pmToDelete}
+  title="Delete Payment Method"
+  message={`Are you sure you want to delete payment method "${pmToDelete?.name}"?`}
+  confirmText="Delete"
+  confirmVariant="danger"
+  loading={deletingPm}
+  onclose={() => pmToDelete = null}
+  onconfirm={confirmDeletePm}
+/>
 
 <!-- Modal: Create API Key -->
 <Modal open={showApiKeyModal} title="Create New API Key" onclose={() => { showApiKeyModal = false; createdKey = null; }}>
@@ -1083,9 +1271,79 @@
     gap: 24px;
     align-items: flex-start;
   }
-  @media (max-width: 900px) {
-    .settings-layout { flex-direction: column; }
-    .settings-nav { width: 100% !important; }
+  .users-header-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 20px;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+
+  .add-user-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  @media (max-width: 768px) {
+    .settings-layout {
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .settings-nav {
+      width: 100% !important;
+      flex-direction: row !important;
+      overflow-x: auto;
+      scroll-snap-type: x mandatory;
+      scrollbar-width: none;
+      -webkit-overflow-scrolling: touch;
+      padding: 4px;
+      gap: 6px;
+      background: var(--color-bg-card);
+      border: 1px solid var(--color-border);
+      border-radius: var(--radius-lg);
+    }
+    .settings-nav::-webkit-scrollbar { display: none; }
+
+    .settings-nav-item {
+      white-space: nowrap;
+      flex-shrink: 0;
+      width: auto !important;
+      padding: 8px 14px;
+      font-size: 0.82rem;
+      border-radius: 999px;
+    }
+
+    .settings-content {
+      padding: 16px !important;
+      border-radius: var(--radius-xl);
+    }
+
+    .users-header-row {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 12px;
+    }
+
+    .add-user-btn {
+      width: 100%;
+      min-height: 44px;
+      justify-content: center;
+    }
+
+    .desktop-users-table { display: none; }
+    .mobile-users-cards {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+  }
+
+  @media (min-width: 769px) {
+    .desktop-users-table { display: block; }
+    .mobile-users-cards { display: none; }
   }
 
   .settings-nav {
@@ -1120,6 +1378,122 @@
     padding: 28px;
   }
 
+  /* Mobile User Card Styling */
+  .mobile-user-card {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 14px;
+    background: var(--color-bg-elevated);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-lg);
+  }
+
+  .user-card-top {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .user-avatar-badge {
+    width: 38px;
+    height: 38px;
+    border-radius: 50%;
+    background: var(--color-bg-active);
+    color: var(--color-text-secondary);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 700;
+    font-size: 0.92rem;
+    flex-shrink: 0;
+    border: 1px solid var(--color-border);
+  }
+  .user-avatar-badge.is-admin {
+    background: var(--color-accent);
+    color: #fff;
+    border-color: var(--color-accent);
+  }
+
+  .user-card-info {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .user-card-name-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .user-card-name {
+    font-size: 0.95rem;
+    font-weight: 600;
+    color: var(--color-text-primary);
+  }
+
+  .badge-subtle {
+    font-size: 0.68rem;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: var(--color-bg-hover);
+    color: var(--color-text-muted);
+  }
+
+  .user-card-handle {
+    font-size: 0.78rem;
+  }
+
+  .user-card-status {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+
+  .status-indicator {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 0.75rem;
+    color: var(--color-text-muted);
+  }
+  .status-indicator.active {
+    color: var(--color-income);
+  }
+
+  .status-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--color-text-muted);
+  }
+  .status-indicator.active .status-dot {
+    background: var(--color-income);
+  }
+
+  .user-card-meta {
+    padding-top: 8px;
+    border-top: 1px solid var(--color-border);
+  }
+
+  .user-card-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .user-act-btn {
+    flex: 1;
+    min-height: 40px;
+    justify-content: center;
+    font-size: 0.8rem;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+
   .webhook-card {
     display: flex;
     align-items: center;
@@ -1135,6 +1509,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 16px;
+    padding: 14px 16px;
     border: 1px solid var(--color-border);
     border-radius: var(--radius-lg);
     background: var(--color-bg-elevated);

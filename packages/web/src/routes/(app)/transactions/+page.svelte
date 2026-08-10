@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { page } from '$app/stores';
   import { api } from '$lib/api/client';
-  import type { Transaction, Category, PaginatedResponse } from '$lib/api/client';
+  import type { Transaction, Category, PaginatedResponse, PaymentMethod } from '$lib/api/client';
   import { toasts, formatCurrency, formatDate, formatAmountWithConversion, settings as settingsStore } from '$lib/stores';
   import Modal from '$lib/components/ui/Modal.svelte';
   import LoadingSpinner from '$lib/components/ui/LoadingSpinner.svelte';
@@ -14,6 +14,7 @@
   let loading = $state(true);
   let transactions = $state<Transaction[]>([]);
   let categories = $state<Category[]>([]);
+  let paymentMethodsList = $state<PaymentMethod[]>([]);
   let pagination = $state({ page: 1, limit: 50, total: 0, totalPages: 1 });
   let pageSize = $state(50);
 
@@ -21,6 +22,7 @@
   let search = $state($page.url.searchParams.get('search') ?? '');
   let filterType = $state('');
   let filterCategory = $state('');
+  let filterPaymentMethod = $state('');
   let filterFrom = $state('');
   let filterTo = $state('');
   let minAmount = $state('');
@@ -60,6 +62,7 @@
       if (search) params.search = search;
       if (filterType) params.type = filterType;
       if (filterCategory) params.categoryId = filterCategory;
+      if (filterPaymentMethod) params.paymentMethodId = filterPaymentMethod;
       if (filterFrom) params.from = filterFrom;
       if (filterTo) params.to = filterTo;
       if (minAmount) params.minAmount = minAmount;
@@ -96,7 +99,12 @@
   });
 
   onMount(async () => {
-    categories = await api.categories.list();
+    const [cats, pms] = await Promise.all([
+      api.categories.list().catch(() => []),
+      api.paymentMethods.list().catch(() => []),
+    ]);
+    categories = cats;
+    paymentMethodsList = pms;
     await load();
   });
 
@@ -152,6 +160,7 @@
     search = '';
     filterType = '';
     filterCategory = '';
+    filterPaymentMethod = '';
     filterFrom = '';
     filterTo = '';
     minAmount = '';
@@ -231,6 +240,14 @@
       <option value="">All Categories</option>
       {#each categories as cat}
         <option value={cat.id}>{cat.name}</option>
+      {/each}
+    </select>
+
+    <!-- Payment Method -->
+    <select class="form-input filter-select" bind:value={filterPaymentMethod} onchange={() => { currentPage=1; load(); }}>
+      <option value="">All Payment Methods</option>
+      {#each paymentMethodsList as pm}
+        <option value={pm.id}>{pm.name}</option>
       {/each}
     </select>
 
@@ -374,6 +391,12 @@
                   {:else}
                     <span class="text-muted text-xs">—</span>
                   {/if}
+                  {#if tx.paymentMethodName}
+                    <span class="badge badge-default" style="border-color:{tx.paymentMethodColor || '#6366F1'}40;background:{tx.paymentMethodColor || '#6366F1'}15;color:var(--color-text-primary);margin-left:4px;display:inline-flex;align-items:center;gap:4px;">
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="1" y="4" width="22" height="16" rx="2" ry="2" /><line x1="1" y1="10" x2="23" y2="10" /></svg>
+                      {tx.paymentMethodName}
+                    </span>
+                  {/if}
                 </td>
                 <td>
                   <span class="badge {tx.type === 'income' ? 'badge-income' : 'badge-expense'}">
@@ -431,6 +454,10 @@
                     {#if tx.categoryName}
                       <span class="mobile-tx-dot">•</span>
                       <span class="mobile-tx-cat truncate">{tx.categoryName}</span>
+                    {/if}
+                    {#if tx.paymentMethodName}
+                      <span class="mobile-tx-dot">•</span>
+                      <span class="mobile-tx-cat truncate">{tx.paymentMethodName}</span>
                     {/if}
                   </div>
                   {#if tx.tags.length > 0}

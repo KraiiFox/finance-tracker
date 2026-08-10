@@ -39,10 +39,21 @@ export function runMigrations() {
       created_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS payment_methods (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      icon TEXT NOT NULL DEFAULT 'credit-card',
+      color TEXT NOT NULL DEFAULT '#6366F1',
+      is_default INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS transactions (
       id TEXT PRIMARY KEY,
       user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       category_id TEXT REFERENCES categories(id) ON DELETE SET NULL,
+      payment_method_id TEXT REFERENCES payment_methods(id) ON DELETE SET NULL,
       type TEXT NOT NULL CHECK(type IN ('income','expense')),
       amount REAL NOT NULL,
       currency TEXT NOT NULL DEFAULT 'USD',
@@ -58,6 +69,7 @@ export function runMigrations() {
       id TEXT PRIMARY KEY,
       user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       category_id TEXT REFERENCES categories(id) ON DELETE SET NULL,
+      payment_method_id TEXT REFERENCES payment_methods(id) ON DELETE SET NULL,
       name TEXT NOT NULL,
       amount REAL NOT NULL,
       currency TEXT NOT NULL DEFAULT 'USD',
@@ -135,6 +147,7 @@ export function runMigrations() {
 
     CREATE INDEX IF NOT EXISTS idx_transactions_user_date ON transactions(user_id, date);
     CREATE INDEX IF NOT EXISTS idx_transactions_category ON transactions(category_id);
+    CREATE INDEX IF NOT EXISTS idx_payment_methods_user ON payment_methods(user_id);
     CREATE INDEX IF NOT EXISTS idx_bills_user ON recurring_bills(user_id);
     CREATE INDEX IF NOT EXISTS idx_budgets_user ON budgets(user_id);
     CREATE INDEX IF NOT EXISTS idx_automation_rules_user ON automation_rules(user_id);
@@ -149,6 +162,16 @@ export function runMigrations() {
   }
   if (!userCols.includes('is_active')) {
     sqlite.exec(`ALTER TABLE users ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1`);
+  }
+
+  const txCols = (sqlite.prepare('PRAGMA table_info(transactions)').all() as Array<{ name: string }>).map((c) => c.name);
+  if (!txCols.includes('payment_method_id')) {
+    sqlite.exec(`ALTER TABLE transactions ADD COLUMN payment_method_id TEXT REFERENCES payment_methods(id) ON DELETE SET NULL`);
+  }
+
+  const billCols = (sqlite.prepare('PRAGMA table_info(recurring_bills)').all() as Array<{ name: string }>).map((c) => c.name);
+  if (!billCols.includes('payment_method_id')) {
+    sqlite.exec(`ALTER TABLE recurring_bills ADD COLUMN payment_method_id TEXT REFERENCES payment_methods(id) ON DELETE SET NULL`);
   }
 
   // Global (non-per-user) settings — e.g. allow_registration

@@ -11,6 +11,7 @@
   const navItems = [
     { href: '/dashboard', label: 'Dashboard', icon: 'layout-dashboard' },
     { href: '/transactions', label: 'Transactions', icon: 'arrow-left-right' },
+    { href: '/analytics', label: 'Analytics', icon: 'pie-chart' },
     { href: '/calendar', label: 'Calendar', icon: 'calendar' },
     { href: '/bills', label: 'Bills', icon: 'repeat' },
     { href: '/budgets', label: 'Budgets', icon: 'wallet' },
@@ -143,24 +144,48 @@
   let sheetDrag = $state(0);
   let sheetDragging = $state(false);
   let sheetStartY = 0;
+  let sheetStartX = 0;
+  let sheetInitialScrollTop = 0;
 
-  function onSheetDown(e: PointerEvent) {
-    sheetDragging = true;
-    sheetStartY = e.clientY;
+  function onSheetTouchStart(e: TouchEvent) {
+    if (typeof window === 'undefined' || window.innerWidth > 768) return;
+    if (e.touches.length > 1) return;
+    const t = e.touches[0];
+    sheetStartY = t.clientY;
+    sheetStartX = t.clientX;
     sheetDrag = 0;
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    sheetInitialScrollTop = sheetEl?.scrollTop ?? 0;
+    sheetDragging = false;
   }
-  function onSheetMove(e: PointerEvent) {
-    if (!sheetDragging || !sheetEl) return;
-    sheetDrag = Math.max(0, e.clientY - sheetStartY);
+
+  function onSheetTouchMove(e: TouchEvent) {
+    if (!sheetEl) return;
+    const t = e.touches[0];
+    const dy = t.clientY - sheetStartY;
+    const dx = t.clientX - sheetStartX;
+    const currentScroll = sheetEl.scrollTop;
+
+    if (!sheetDragging) {
+      if (sheetInitialScrollTop <= 0 && currentScroll <= 0 && dy > 4 && Math.abs(dy) > Math.abs(dx) * 1.1) {
+        sheetDragging = true;
+      } else {
+        return;
+      }
+    }
+
+    if (sheetDragging) {
+      if (e.cancelable) e.preventDefault();
+      if (sheetEl) sheetEl.scrollTop = 0;
+      sheetDrag = Math.max(0, dy);
+    }
   }
-  function onSheetUp() {
+
+  function onSheetTouchEnd() {
     if (!sheetDragging) return;
     sheetDragging = false;
-    if (sheetDrag > 90) {
+    if (sheetDrag > 80) {
+      vibrate(10);
       showMoreSheet = false;
-      sheetDrag = 0;
-      return;
     }
     sheetDrag = 0;
   }
@@ -171,6 +196,8 @@
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="1" /><rect x="14" y="3" width="7" height="5" rx="1" /><rect x="14" y="12" width="7" height="9" rx="1" /><rect x="3" y="16" width="7" height="5" rx="1" /></svg>
   {:else if name === 'arrow-left-right'}
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 3 4 7l4 4" /><path d="M4 7h16" /><path d="m16 21 4-4-4-4" /><path d="M20 17H4" /></svg>
+  {:else if name === 'pie-chart'}
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21.21 15.89A10 10 0 1 1 8 2.83"/><path d="M22 12A10 10 0 0 0 12 2v10z"/></svg>
   {:else if name === 'calendar'}
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
   {:else if name === 'repeat'}
@@ -202,7 +229,10 @@
     </svg>
   </button>
 
-  <div class="mobile-header-title truncate">{currentPageTitle}</div>
+  <div class="mobile-header-brand">
+    <img class="mobile-brand-icon" src="{base}/favicon.svg" alt="Finance Tracker" />
+    <div class="mobile-header-title truncate">{currentPageTitle}</div>
+  </div>
 
   {#if $auth.user}
     <a href="/settings" class="mobile-user-avatar" title={$auth.user.displayName}>
@@ -375,18 +405,25 @@
 
 <!-- Mobile More Navigation Sheet -->
 {#if showMoreSheet}
-  <div class="mobile-more-sheet animate-slide-up" class:dragging={sheetDragging} bind:this={sheetEl} style={`transform: translateY(${sheetDrag}px);`}>
+  <div
+    class="mobile-more-sheet animate-slide-up"
+    class:dragging={sheetDragging}
+    bind:this={sheetEl}
+    style={`transform: translateY(${sheetDrag}px);`}
+    ontouchstart={onSheetTouchStart}
+    ontouchmove={onSheetTouchMove}
+    ontouchend={onSheetTouchEnd}
+    ontouchcancel={onSheetTouchEnd}
+  >
     <div
-      class="sheet-handle-bar"
+      class="sheet-handle-bar-wrapper"
       role="button"
-      aria-label="Drag to close"
+      aria-label="Drag down to close"
       tabindex="0"
-      onpointerdown={onSheetDown}
-      onpointermove={onSheetMove}
-      onpointerup={onSheetUp}
-      onpointercancel={onSheetUp}
-      title="Drag to close"
-    ></div>
+      onclick={(e) => e.stopPropagation()}
+    >
+      <div class="sheet-handle-bar"></div>
+    </div>
     <div class="sheet-title-row">
       <h3>All App Sections</h3>
       <button class="btn btn-ghost btn-icon-sm" onclick={() => showMoreSheet = false} aria-label="Close menu">
@@ -644,10 +681,11 @@
       align-items: center;
       justify-content: space-between;
       gap: 10px;
-      height: 56px;
-      padding: 0 14px;
+      height: var(--native-topbar-h);
+      padding: var(--safe-top) calc(14px + var(--safe-right)) 0 calc(14px + var(--safe-left));
       background: rgba(19, 19, 28, 0.92);
       backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
       border-bottom: 1px solid var(--color-border);
       position: fixed;
       top: 0;
@@ -660,6 +698,22 @@
       display: none;
     }
 
+    .mobile-header-brand {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex: 1;
+      min-width: 0;
+    }
+
+    .mobile-brand-icon {
+      width: 22px;
+      height: 22px;
+      border-radius: 6px;
+      flex-shrink: 0;
+      object-fit: cover;
+    }
+
     .mobile-header-title {
       font-size: 1.05rem;
       font-weight: 700;
@@ -667,8 +721,6 @@
       flex: 1;
       text-align: left;
     }
-
-
 
     .mobile-user-avatar {
       width: 30px;
@@ -695,6 +747,8 @@
       z-index: 250;
       transition: transform 360ms var(--ease-slide);
       will-change: transform;
+      padding-top: var(--safe-top);
+      padding-bottom: var(--safe-bottom);
     }
 
     .sidebar.mobile-drawer-open {
@@ -723,8 +777,10 @@
       bottom: 0;
       left: 0;
       right: 0;
-      height: 64px;
-      padding-bottom: env(safe-area-inset-bottom, 4px);
+      height: var(--native-navbar-h);
+      padding-bottom: var(--safe-bottom);
+      padding-left: var(--safe-left);
+      padding-right: var(--safe-right);
       background: rgba(19, 19, 28, 0.94);
       backdrop-filter: blur(20px) saturate(1.4);
       -webkit-backdrop-filter: blur(20px) saturate(1.4);
@@ -854,17 +910,22 @@
       overscroll-behavior-y: contain;
     }
 
+    .sheet-handle-bar-wrapper {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 100%;
+      padding: 4px 0 10px 0;
+      cursor: grab;
+      touch-action: none;
+    }
+
     .sheet-handle-bar {
       width: 44px;
       height: 5px;
       background: var(--color-border-strong);
       border-radius: 3px;
-      margin: 4px auto 12px auto;
       flex-shrink: 0;
-      touch-action: none;
-      cursor: ns-resize;
-      position: relative;
-      z-index: 3;
     }
 
     .sheet-title-row {

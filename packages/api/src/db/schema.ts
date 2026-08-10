@@ -44,10 +44,21 @@ export const categories = sqliteTable('categories', {
   createdAt: text('created_at').notNull(),
 });
 
+export const paymentMethods = sqliteTable('payment_methods', {
+  id: text('id').primaryKey(),
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  name: text('name').notNull(),
+  icon: text('icon').notNull().default('credit-card'),
+  color: text('color').notNull().default('#6366F1'),
+  isDefault: integer('is_default', { mode: 'boolean' }).notNull().default(false),
+  createdAt: text('created_at').notNull(),
+});
+
 export const transactions = sqliteTable('transactions', {
   id: text('id').primaryKey(),
   userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
   categoryId: text('category_id').references(() => categories.id, { onDelete: 'set null' }),
+  paymentMethodId: text('payment_method_id').references(() => paymentMethods.id, { onDelete: 'set null' }),
   type: text('type', { enum: ['income', 'expense'] }).notNull(),
   amount: real('amount').notNull(),
   currency: text('currency').notNull().default('USD'),
@@ -63,6 +74,7 @@ export const recurringBills = sqliteTable('recurring_bills', {
   id: text('id').primaryKey(),
   userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
   categoryId: text('category_id').references(() => categories.id, { onDelete: 'set null' }),
+  paymentMethodId: text('payment_method_id').references(() => paymentMethods.id, { onDelete: 'set null' }),
   name: text('name').notNull(),
   amount: real('amount').notNull(),
   currency: text('currency').notNull().default('USD'),
@@ -107,26 +119,15 @@ export const settings = sqliteTable('settings', {
   userId: text('user_id').notNull().unique().references(() => users.id, { onDelete: 'cascade' }),
   currency: text('currency').notNull().default('USD'),
   locale: text('locale').notNull().default('en-US'),
-  theme: text('theme', { enum: ['dark', 'light', 'system'] }).notNull().default('dark'),
+  theme: text('theme', { enum: ['dark', 'light'] }).notNull().default('dark'),
   aiProvider: text('ai_provider'),
   aiEndpoint: text('ai_endpoint'),
   aiModel: text('ai_model'),
-  aiApiKey: text('ai_api_key'), // stored encrypted
+  aiApiKey: text('ai_api_key'),
   timezone: text('timezone').notNull().default('UTC'),
   firstDayOfWeek: integer('first_day_of_week').notNull().default(1),
   notificationsEnabled: integer('notifications_enabled', { mode: 'boolean' }).notNull().default(true),
   updatedAt: text('updated_at').notNull(),
-});
-
-export const automationRules = sqliteTable('automation_rules', {
-  id: text('id').primaryKey(),
-  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
-  name: text('name').notNull(),
-  matchKeyword: text('match_keyword').notNull(),
-  categoryId: text('category_id').references(() => categories.id, { onDelete: 'set null' }),
-  autoTags: text('auto_tags').notNull().default('[]'),
-  isActive: integer('is_active', { mode: 'boolean' }).notNull().default(true),
-  createdAt: text('created_at').notNull(),
 });
 
 export const aiConversations = sqliteTable('ai_conversations', {
@@ -136,4 +137,15 @@ export const aiConversations = sqliteTable('ai_conversations', {
   messages: text('messages').notNull().default('[]'), // JSON array
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
+});
+
+export const automationRules = sqliteTable('automation_rules', {
+  id: text('id').primaryKey(),
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  name: text('name').notNull(),
+  matchKeyword: text('match_keyword').notNull(),
+  categoryId: text('category_id').references(() => categories.id, { onDelete: 'set null' }),
+  autoTags: text('auto_tags').notNull().default('[]'), // JSON array
+  isActive: integer('is_active', { mode: 'boolean' }).notNull().default(true),
+  createdAt: text('created_at').notNull(),
 });
