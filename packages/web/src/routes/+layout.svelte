@@ -3,9 +3,11 @@
   import '../lib/styles/mobile.css';
   import { onMount } from 'svelte';
   import { registerSW } from 'virtual:pwa-register';
+  import { pwaInfo } from 'virtual:pwa-info';
   import { auth, toasts, settings } from '$lib/stores';
   import { api, setAccessToken } from '$lib/api/client';
   import Toaster from '$lib/components/ui/Toaster.svelte';
+  import PWAInstallPrompt from '$lib/components/ui/PWAInstallPrompt.svelte';
   import { initFx } from '$lib/components/ui/nativeFx';
   import { goto } from '$app/navigation';
 
@@ -34,19 +36,15 @@
       const rel = anchor.getAttribute('rel');
       const download = anchor.hasAttribute('download');
 
-      if (
-        href &&
-        !href.startsWith('http://') &&
-        !href.startsWith('https://') &&
-        !href.startsWith('mailto:') &&
-        !href.startsWith('tel:') &&
-        !href.startsWith('#') &&
-        targetAttr !== '_blank' &&
-        rel !== 'external' &&
-        !download
-      ) {
+      if (!href || href.startsWith('#') || href.startsWith('mailto:') || href.startsWith('tel:')) return;
+      if (targetAttr === '_blank' || rel === 'external' || download) return;
+
+      // Check if it's internal same-origin link
+      const isSameOrigin = anchor.origin === window.location.origin || href.startsWith('/');
+      if (isSameOrigin) {
         e.preventDefault();
-        goto(href);
+        const targetPath = anchor.pathname + anchor.search + anchor.hash;
+        goto(targetPath);
       }
     };
 
@@ -88,5 +86,13 @@
   });
 </script>
 
+<svelte:head>
+  {#if pwaInfo}
+    {@html pwaInfo.webManifest.linkTag}
+  {/if}
+</svelte:head>
+
 {@render children()}
 <Toaster />
+<PWAInstallPrompt />
+

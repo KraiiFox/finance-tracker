@@ -10,3 +10,12 @@ declare module 'virtual:pwa-register' {
   }
   export function registerSW(options?: RegisterSWOptions): void;
 }
+
+declare module 'virtual:pwa-info' {
+  export const pwaInfo: {
+    webManifest: {
+      href: string;
+      linkTag: string;
+    };
+  } | undefined;
+}
