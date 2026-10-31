@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { db } from '../db/index.js';
 import { transactions, categories, paymentMethods, recurringBills, budgets, users, settings } from '../db/schema.js';
 import { eq, and, gte, lte, sql, desc, like } from 'drizzle-orm';
-import { startOfPeriod, endOfPeriod } from '../utils/helpers.js';
+import { startOfPeriod, endOfPeriod, safeJsonParse } from '../utils/helpers.js';
 import { getUserCurrency, sumIntoCurrency, convertAmount } from '../services/currency.js';
 
 const analyticsRoutes: FastifyPluginAsync = async (fastify) => {
@@ -624,7 +624,7 @@ const analyticsRoutes: FastifyPluginAsync = async (fastify) => {
 
     const userCurrency = await getUserCurrency(request.userId);
 
-    const parsed = allTx.map(t => ({ ...t, tags: JSON.parse(t.tags as string) }));
+    const parsed = allTx.map(t => ({ ...t, tags: safeJsonParse<string[]>(t.tags, []) }));
 
     const incomeTx = parsed.filter(t => t.type === 'income');
     const expenseTx = parsed.filter(t => t.type === 'expense');

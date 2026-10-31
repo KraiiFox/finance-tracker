@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { db } from '../db/index.js';
 import { automationRules, categories } from '../db/schema.js';
 import { eq, and } from 'drizzle-orm';
-import { generateId, now } from '../utils/helpers.js';
+import { generateId, now, safeJsonParse } from '../utils/helpers.js';
 import { applyRulesRetroactively } from '../services/automation.js';
 
 const RuleSchema = z.object({
@@ -32,7 +32,7 @@ const ruleRoutes: FastifyPluginAsync = async (fastify) => {
       .where(eq(automationRules.userId, request.userId))
       .all();
 
-    return reply.send(rows.map(r => ({ ...r, autoTags: JSON.parse(r.autoTags as string) })));
+    return reply.send(rows.map(r => ({ ...r, autoTags: safeJsonParse<string[]>(r.autoTags, []) })));
   });
 
   // POST /api/rules
@@ -73,7 +73,7 @@ const ruleRoutes: FastifyPluginAsync = async (fastify) => {
     }).where(eq(automationRules.id, id)).run();
 
     const updated = db.select().from(automationRules).where(eq(automationRules.id, id)).get()!;
-    return reply.send({ ...updated, autoTags: JSON.parse(updated.autoTags as string) });
+    return reply.send({ ...updated, autoTags: safeJsonParse<string[]>(updated.autoTags, []) });
   });
 
   // POST /api/rules/apply-all (Run all active rules retroactively on existing transactions)

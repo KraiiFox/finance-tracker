@@ -307,20 +307,7 @@ export const api = {
     commit: (data: { transactions: ImportRow[]; options?: ImportOptions }) =>
       request<ImportCommitResponse>('POST', '/import/commit', data),
   },
-    json: (params?: { from?: string; to?: string }) => {
-      const url = `/api/export/json${params ? `?${new URLSearchParams(params as Record<string, string>)}` : ''}`;
-      return fetch(url, { headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {} })
-        .then(r => r.blob())
-        .then(blob => {
-          const url2 = URL.createObjectURL(blob);
-          const a = document.createElement('a');
-          a.href = url2;
-          a.download = 'transactions.json';
-          a.click();
-          URL.revokeObjectURL(url2);
-        });
-    },
-  };
+};
 
 // Types
 export interface User {

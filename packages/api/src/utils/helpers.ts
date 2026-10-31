@@ -88,3 +88,14 @@ export function endOfPeriod(period: string, date = new Date()): Date {
   d.setMilliseconds(-1);
   return d;
 }
+
+export function safeJsonParse<T>(val: unknown, fallback: T): T {
+  if (val === null || val === undefined || val === '') return fallback;
+  if (typeof val === 'object') return val as T;
+  if (typeof val !== 'string') return fallback;
+  try {
+    return JSON.parse(val) as T;
+  } catch {
+    return fallback;
+  }
+}

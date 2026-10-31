@@ -4,6 +4,7 @@ import { db } from '../db/index.js';
 import { transactions, categories } from '../db/schema.js';
 import { eq, and, gte, lte, desc } from 'drizzle-orm';
 import { stringify } from 'csv-stringify/sync';
+import { safeJsonParse } from '../utils/helpers.js';
 
 const exportRoutes: FastifyPluginAsync = async (fastify) => {
   const getTransactions = (userId: string, from?: string, to?: string) => {
@@ -38,7 +39,7 @@ const exportRoutes: FastifyPluginAsync = async (fastify) => {
     }).parse(request.query);
 
     const rows = getTransactions(request.userId, query.from, query.to);
-    const data = rows.map(r => ({ ...r, tags: JSON.parse(r.tags as string).join(', ') }));
+    const data = rows.map(r => ({ ...r, tags: safeJsonParse<string[]>(r.tags, []).join(', ') }));
 
     const csv = stringify(data, { header: true });
 
@@ -55,7 +56,7 @@ const exportRoutes: FastifyPluginAsync = async (fastify) => {
     }).parse(request.query);
 
     const rows = getTransactions(request.userId, query.from, query.to);
-    const data = rows.map(r => ({ ...r, tags: JSON.parse(r.tags as string) }));
+    const data = rows.map(r => ({ ...r, tags: safeJsonParse<string[]>(r.tags, []) }));
 
     reply.header('Content-Type', 'application/json');
     reply.header('Content-Disposition', `attachment; filename="transactions-${Date.now()}.json"`);

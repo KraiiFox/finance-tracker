@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { db } from '../db/index.js';
 import { transactions, categories, paymentMethods, settings } from '../db/schema.js';
 import { eq, and, desc, gte, lte, like, sql } from 'drizzle-orm';
-import { generateId, now } from '../utils/helpers.js';
+import { generateId, now, safeJsonParse } from '../utils/helpers.js';
 import { triggerWebhooks } from '../services/webhooks.js';
 import { evaluateAutomationRules } from '../services/automation.js';
 
@@ -91,7 +91,7 @@ const transactionRoutes: FastifyPluginAsync = async (fastify) => {
     const total = countResult[0]?.count ?? 0;
 
     return reply.send({
-      data: rows.map(r => ({ ...r, tags: JSON.parse(r.tags as string) })),
+      data: rows.map(r => ({ ...r, tags: safeJsonParse<string[]>(r.tags, []) })),
       pagination: {
         page: query.page,
         limit: query.limit,
@@ -165,7 +165,7 @@ const transactionRoutes: FastifyPluginAsync = async (fastify) => {
       .get();
 
     if (!row) return reply.code(404).send({ error: 'Not found' });
-    return reply.send({ ...row, tags: JSON.parse(row.tags as string) });
+    return reply.send({ ...row, tags: safeJsonParse<string[]>(row.tags, []) });
   });
 
   // PUT /api/transactions/:id
@@ -182,10 +182,7 @@ const transactionRoutes: FastifyPluginAsync = async (fastify) => {
     const description = body.data.description ?? existing.description;
     const notes = body.data.notes !== undefined ? body.data.notes : existing.notes;
     const categoryId = body.data.categoryId !== undefined ? body.data.categoryId : existing.categoryId;
-    let currentTags: string[] = [];
-    try {
-      currentTags = body.data.tags !== undefined ? body.data.tags : JSON.parse(existing.tags as string || '[]');
-    } catch {}
+    const currentTags = body.data.tags !== undefined ? body.data.tags : safeJsonParse<string[]>(existing.tags, []);
 
     const autoRes = evaluateAutomationRules(request.userId, description, notes, categoryId, currentTags);
 
@@ -199,7 +196,7 @@ const transactionRoutes: FastifyPluginAsync = async (fastify) => {
 
     const updated = db.select().from(transactions).where(eq(transactions.id, id)).get()!;
     await triggerWebhooks(request.userId, 'transaction.updated', updated);
-    return reply.send({ ...updated, tags: JSON.parse(updated.tags as string) });
+    return reply.send({ ...updated, tags: safeJsonParse<string[]>(updated.tags, []) });
   });
 
   // DELETE /api/transactions/:id

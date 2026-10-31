@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { db } from '../db/index.js';
 import { webhooks } from '../db/schema.js';
 import { eq, and } from 'drizzle-orm';
-import { generateId, now, generateWebhookSecret } from '../utils/helpers.js';
+import { generateId, now, generateWebhookSecret, safeJsonParse } from '../utils/helpers.js';
 import { sendWebhook } from '../services/webhooks.js';
 
 const WebhookSchema = z.object({
@@ -20,7 +20,7 @@ const webhookRoutes: FastifyPluginAsync = async (fastify) => {
       events: webhooks.events, isActive: webhooks.isActive,
       lastTriggeredAt: webhooks.lastTriggeredAt, createdAt: webhooks.createdAt,
     }).from(webhooks).where(eq(webhooks.userId, request.userId)).all();
-    return reply.send(rows.map(r => ({ ...r, events: JSON.parse(r.events as string) })));
+    return reply.send(rows.map(r => ({ ...r, events: safeJsonParse<string[]>(r.events, []) })));
   });
 
   fastify.post('/', async (request, reply) => {
@@ -52,7 +52,7 @@ const webhookRoutes: FastifyPluginAsync = async (fastify) => {
     if (eventsArr) updateData.events = JSON.stringify(eventsArr);
     db.update(webhooks).set(updateData as Parameters<typeof db.update>[0] extends never ? never : any).where(eq(webhooks.id, id)).run();
     const updated = db.select().from(webhooks).where(eq(webhooks.id, id)).get()!;
-    return reply.send({ ...updated, events: JSON.parse(updated.events as string) });
+    return reply.send({ ...updated, events: safeJsonParse<string[]>(updated.events, []) });
   });
 
   fastify.delete('/:id', async (request, reply) => {

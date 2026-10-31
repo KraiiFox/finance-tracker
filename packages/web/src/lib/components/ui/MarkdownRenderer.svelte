@@ -1,6 +1,8 @@
 <script lang="ts">
   import { marked } from 'marked';
 
+  import DOMPurify from 'dompurify';
+
   let { content = '' } = $props<{ content: string }>();
 
   // Configure marked for safe HTML rendering
@@ -9,7 +11,13 @@
     breaks: true,
   });
 
-  let parsedHtml = $derived(marked.parse(content) as string);
+  let parsedHtml = $derived.by(() => {
+    const raw = marked.parse(content) as string;
+    if (typeof window !== 'undefined') {
+      return DOMPurify.sanitize(raw);
+    }
+    return raw;
+  });
 </script>
 
 <div class="markdown-body">

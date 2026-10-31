@@ -33,8 +33,20 @@ import paymentMethodRoutes from './routes/paymentMethods.js';
 
 const PORT = parseInt(process.env.PORT ?? '3001', 10);
 const HOST = process.env.HOST ?? '0.0.0.0';
-const JWT_SECRET = process.env.JWT_SECRET ?? 'CHANGE_THIS_SECRET_IN_PRODUCTION_USE_ENV_VAR';
-const COOKIE_SECRET = process.env.COOKIE_SECRET ?? 'CHANGE_THIS_COOKIE_SECRET_IN_PRODUCTION';
+
+const isProduction = process.env.NODE_ENV === 'production';
+const JWT_SECRET = process.env.JWT_SECRET ?? (isProduction ? '' : 'CHANGE_THIS_SECRET_IN_PRODUCTION_USE_ENV_VAR');
+const COOKIE_SECRET = process.env.COOKIE_SECRET ?? (isProduction ? '' : 'CHANGE_THIS_COOKIE_SECRET_IN_PRODUCTION');
+
+if (isProduction && (!JWT_SECRET || JWT_SECRET === 'CHANGE_THIS_SECRET_IN_PRODUCTION_USE_ENV_VAR' || JWT_SECRET === 'changeme')) {
+  console.error('FATAL ERROR: JWT_SECRET environment variable is missing or using an insecure default in production mode.');
+  process.exit(1);
+}
+
+if (isProduction && (!COOKIE_SECRET || COOKIE_SECRET === 'CHANGE_THIS_COOKIE_SECRET_IN_PRODUCTION' || COOKIE_SECRET === 'changeme')) {
+  console.error('FATAL ERROR: COOKIE_SECRET environment variable is missing or using an insecure default in production mode.');
+  process.exit(1);
+}
 
 async function buildApp() {
   const fastify = Fastify({
@@ -50,9 +62,26 @@ async function buildApp() {
     crossOriginEmbedderPolicy: false,
   });
 
-  // CORS — allow requests from any host/IP on local network
+  // CORS — allow frontend origins safely
   await fastify.register(fastifyCors, {
-    origin: process.env.FRONTEND_URL ?? true,
+    origin: (origin, cb) => {
+      // Allow requests with no origin header (e.g. mobile apps, curl, postman, same-origin)
+      if (!origin) return cb(null, true);
+
+      if (process.env.FRONTEND_URL && origin === process.env.FRONTEND_URL) {
+        return cb(null, true);
+      }
+
+      // Allow local development origins
+      if (
+        !isProduction ||
+        /^https?:\/\/(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+)(:\d+)?$/.test(origin)
+      ) {
+        return cb(null, true);
+      }
+
+      return cb(null, false);
+    },
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
   });
