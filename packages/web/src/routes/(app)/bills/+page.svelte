@@ -230,7 +230,7 @@
   <p>Are you sure you want to delete this recurring bill?</p>
   {#snippet footer()}
     <button class="btn btn-secondary" onclick={() => showDeleteModal = false}>Cancel</button>
-    <button class="btn btn-danger" onclick={handleDelete}>Delete</button>
+    <button class="btn btn-danger-solid" onclick={handleDelete}>Delete</button>
   {/snippet}
 </Modal>
 

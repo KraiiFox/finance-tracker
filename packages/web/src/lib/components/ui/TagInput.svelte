@@ -3,7 +3,13 @@
     tags = $bindable<string[]>([]),
     placeholder = 'Add tag...',
     id = '',
-  } = $props<{ tags: string[]; placeholder?: string; id?: string }>();
+    onchange,
+  } = $props<{ tags: string[]; placeholder?: string; id?: string; onchange?: (tags: string[]) => void }>();
+
+  function setTags(v: string[]) {
+    tags = v;
+    onchange?.(v);
+  }
 
   let inputValue = $state('');
   let inputEl: HTMLInputElement;
@@ -15,12 +21,12 @@
       inputValue = '';
       return;
     }
-    tags = [...tags, trimmed];
+    setTags([...tags, trimmed]);
     inputValue = '';
   }
 
   function removeTag(index: number) {
-    tags = tags.filter((_: string, i: number) => i !== index);
+    setTags(tags.filter((_: string, i: number) => i !== index));
   }
 
   function onKeydown(e: KeyboardEvent) {
@@ -28,7 +34,7 @@
       e.preventDefault();
       addTag(inputValue);
     } else if (e.key === 'Backspace' && inputValue === '' && tags.length > 0) {
-      tags = tags.slice(0, -1);
+      setTags(tags.slice(0, -1));
     }
   }
 
@@ -95,33 +101,34 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 6px;
-    padding: 7px 12px;
+    padding: 6px 12px;
     background: var(--color-bg-card);
     border: 1px solid var(--color-border);
-    border-radius: var(--radius);
+    border-radius: 14px;
     cursor: text;
-    min-height: 38px;
+    min-height: 42px;
+    box-shadow: var(--shadow-xs);
     transition: border-color var(--transition), box-shadow var(--transition);
   }
 
   .tag-input-container.focused {
     border-color: var(--color-accent);
-    box-shadow: 0 0 0 3px var(--color-accent-subtle);
+    box-shadow: var(--ring);
   }
 
   .chip {
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    padding: 2px 8px 2px 9px;
+    padding: 3px 8px 3px 10px;
     background: var(--color-accent-subtle);
-    border: 1px solid color-mix(in srgb, var(--color-accent) 30%, transparent);
+    border: 0;
     border-radius: 100px;
-    font-size: 0.786rem;
-    font-weight: 500;
+    font-size: 0.821rem;
+    font-weight: 700;
     color: var(--color-accent);
     white-space: nowrap;
-    animation: chipIn 0.15s cubic-bezier(0.34, 1.56, 0.64, 1);
+    animation: chipIn 0.3s var(--ease-spring);
   }
 
   @keyframes chipIn {

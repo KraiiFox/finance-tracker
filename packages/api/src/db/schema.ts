@@ -146,7 +146,15 @@ export const automationRules = sqliteTable('automation_rules', {
   name: text('name').notNull(),
   matchKeyword: text('match_keyword').notNull(),
   categoryId: text('category_id').references(() => categories.id, { onDelete: 'set null' }),
-  autoTags: text('auto_tags').notNull().default('[]'), // JSON array
+  autoTags: text('auto_tags').notNull().default('[]'), // JSON array (legacy)
+  matchMode: text('match_mode').notNull().default('all'),
+  conditions: text('conditions').notNull().default('[]'), // JSON Condition[]
+  actions: text('actions').notNull().default('[]'),       // JSON Action[]
+  priority: integer('priority').notNull().default(100),
+  overwrite: integer('overwrite', { mode: 'boolean' }).notNull().default(false),
+  stopProcessing: integer('stop_processing', { mode: 'boolean' }).notNull().default(false),
+  matchCount: integer('match_count').notNull().default(0),
+  lastMatchedAt: text('last_matched_at'),
   isActive: integer('is_active', { mode: 'boolean' }).notNull().default(true),
   createdAt: text('created_at').notNull(),
 });

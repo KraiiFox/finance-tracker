@@ -277,6 +277,7 @@ a, button, .tab, .pill-btn, .bottom-nav-item, .nav-item,
   input, select, textarea, .chat-input {
     font-size: 16px !important;
   }
+  input.amount-input { font-size: 2.4rem !important; }
 
   /* iOS Safari's native date/time inputs carry a large intrinsic minimum
      width that overflows their container and creates a horizontal scrollbar

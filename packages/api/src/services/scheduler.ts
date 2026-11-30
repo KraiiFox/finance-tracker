@@ -1,3 +1,4 @@
+import { applyRulesForNewTransaction } from './automation.js';
 import cron from 'node-cron';
 import { db } from '../db/index.js';
 import { recurringBills, transactions } from '../db/schema.js';
@@ -23,19 +24,27 @@ export function startScheduler() {
         // Create transaction
         const txId = generateId();
         const ts = now();
+        const auto = applyRulesForNewTransaction(bill.userId, {
+          description: `${bill.name} (auto-logged)`, amount: bill.amount, type: 'expense', currency: bill.currency,
+          categoryId: bill.categoryId, paymentMethodId: bill.paymentMethodId ?? null,
+          tags: ['recurring', 'auto-logged'], date: today,
+        }, { category: !!bill.categoryId, paymentMethod: !!bill.paymentMethodId });
         db.insert(transactions).values({
           id: txId,
           userId: bill.userId,
-          categoryId: bill.categoryId,
-          type: 'expense',
+          categoryId: auto.draft.categoryId ?? null,
+          paymentMethodId: auto.draft.paymentMethodId ?? null,
+          type: auto.draft.type,
           amount: bill.amount,
           currency: bill.currency,
-          description: `${bill.name} (auto-logged)`,
+          description: auto.draft.description,
+          notes: auto.draft.notes ?? null,
           date: today,
-          tags: JSON.stringify(['recurring', 'auto-logged']),
+          tags: JSON.stringify(auto.draft.tags),
           createdAt: ts,
           updatedAt: ts,
         }).run();
+        void auto.afterInsert(txId);
 
         // Advance next due date
         const nextDue = addPeriod(new Date(bill.nextDueDate), bill.frequency);

@@ -4,6 +4,7 @@ import { db } from '../db/index.js';
 import { recurringBills, transactions, categories, paymentMethods, settings } from '../db/schema.js';
 import { eq, and, desc } from 'drizzle-orm';
 import { generateId, now, addPeriod } from '../utils/helpers.js';
+import { applyRulesForNewTransaction } from '../services/automation.js';
 import { triggerWebhooks } from '../services/webhooks.js';
 
 const BillSchema = z.object({
@@ -146,20 +147,26 @@ const billRoutes: FastifyPluginAsync = async (fastify) => {
 
     const txId = generateId();
     const ts = now();
+    const auto = applyRulesForNewTransaction(request.userId, {
+      description: `${bill.name} (recurring)`, amount: bill.amount, type: 'expense', currency: bill.currency,
+      categoryId: bill.categoryId, paymentMethodId: bill.paymentMethodId, tags: ['recurring', 'bill'], date: payDate,
+    }, { category: !!bill.categoryId, paymentMethod: !!bill.paymentMethodId });
     db.insert(transactions).values({
       id: txId,
       userId: request.userId,
-      categoryId: bill.categoryId,
-      paymentMethodId: bill.paymentMethodId,
-      type: 'expense',
+      categoryId: auto.draft.categoryId ?? null,
+      paymentMethodId: auto.draft.paymentMethodId ?? null,
+      type: auto.draft.type,
       amount: bill.amount,
       currency: bill.currency,
-      description: `${bill.name} (recurring)`,
+      description: auto.draft.description,
+      notes: auto.draft.notes ?? null,
       date: payDate,
-      tags: JSON.stringify(['recurring', 'bill']),
+      tags: JSON.stringify(auto.draft.tags),
       createdAt: ts,
       updatedAt: ts,
     }).run();
+    await auto.afterInsert(txId);
 
     await triggerWebhooks(request.userId, 'bill.paid', { billId: id, transactionId: txId, amount: bill.amount });
     const updatedBill = db.select().from(recurringBills).where(eq(recurringBills.id, id)).get()!;

@@ -104,7 +104,7 @@
 
 <Modal
   {open}
-  title={isEditing ? 'Edit Budget Goal' : 'Create Budget Goal'}
+  title={isEditing ? 'Edit budget' : 'New budget'}
   {onclose}
   size="md"
 >
@@ -147,7 +147,7 @@
         class="amount-input"
         bind:value={amount}
       />
-      <div class="hero-sublabel">Spending Target Limit</div>
+      <div class="hero-sublabel">Spending limit</div>
     </div>
 
     <!-- Form Fields -->
@@ -200,7 +200,7 @@
         {#if saving}
           <LoadingSpinner size={16} color="currentColor" />
         {:else}
-          {isEditing ? 'Save Changes' : 'Create Budget Goal'}
+          {isEditing ? 'Save changes' : 'Create budget'}
         {/if}
       </button>
     </div>
@@ -214,56 +214,18 @@
     gap: 16px;
   }
 
-  .period-tabs-container {
-    display: flex;
-    background: color-mix(in srgb, var(--color-text-primary) 5%, transparent);
-    padding: 4px;
-    border-radius: var(--radius-lg);
-    border: 1px solid color-mix(in srgb, var(--color-text-primary) 8%, transparent);
-    gap: 4px;
-  }
 
-  .period-tab {
-    flex: 1;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 8px 12px;
-    border: none;
-    background: transparent;
-    color: var(--color-text-muted);
-    font-weight: 600;
-    font-size: 0.812rem;
-    border-radius: 8px;
-    cursor: pointer;
-    transition: all 0.15s ease;
-  }
 
-  .period-tab.active {
-    background: var(--color-bg-card);
-    color: var(--color-text-primary);
-    box-shadow: var(--shadow-sm), 0 0 0 1px var(--color-border);
-  }
 
-  .amount-hero {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    background: rgba(0, 0, 0, 0.25);
-    border: 1px solid var(--color-border);
-    border-radius: var(--radius-lg);
-    padding: 16px;
-    position: relative;
-  }
 
   .currency-prefix {
-    position: absolute;
-    left: 20px;
-    top: 20px;
-    font-size: 1.25rem;
-    font-weight: 600;
-    color: var(--color-text-muted);
+    font-size: 0.786rem;
+    font-weight: 800;
+    color: var(--color-text-secondary);
+    background: var(--color-bg-card);
+    padding: 4px 12px;
+    border-radius: 999px;
+    box-shadow: var(--shadow-xs);
   }
 
   .amount-input {
@@ -271,8 +233,9 @@
     background: transparent;
     border: none;
     outline: none;
-    font-size: 2.2rem;
-    font-weight: 700;
+    font-size: 2.6rem;
+    font-weight: 800;
+    letter-spacing: -0.04em;
     color: var(--color-text);
     text-align: center;
   }
@@ -316,13 +279,6 @@
     cursor: pointer;
   }
 
-  .form-actions {
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 10px;
-    margin-top: 8px;
-  }
 
   @media (max-width: 520px) {
     .form-grid-2 {

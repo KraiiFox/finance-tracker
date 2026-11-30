@@ -2,7 +2,7 @@ import { db } from '../db/index.js';
 import { transactions } from '../db/schema.js';
 import { eq, and } from 'drizzle-orm';
 import { generateId, now } from '../utils/helpers.js';
-import { evaluateAutomationRules } from './automation.js';
+import { loadActiveRules, runRules, recordMatches } from './automation.js';
 import { triggerWebhooks } from './webhooks.js';
 import { getUserCurrency } from './currency.js';
 
@@ -332,6 +332,8 @@ export async function importTransactions(userId: string, rows: ImportRow[], opti
   let income = 0;
   let expense = 0;
 
+  const rules = loadActiveRules(userId);
+  const firedRules: string[] = [];
   for (const row of rows) {
     const normalized = {
       ...row,
@@ -349,21 +351,27 @@ export async function importTransactions(userId: string, rows: ImportRow[], opti
       ? [...(normalized.tags ?? []), options.defaultTag]
       : (normalized.tags ?? []);
 
-    const autoRes = evaluateAutomationRules(userId, normalized.description, normalized.notes, null, tags);
+    const autoRes = runRules(rules, {
+      description: normalized.description, notes: normalized.notes ?? null, amount: normalized.amount,
+      type: normalized.type, currency: normalized.currency, categoryId: null,
+      paymentMethodId: options.paymentMethodId ?? null, tags, date: normalized.date,
+    }, { category: false, paymentMethod: !!options.paymentMethodId });
+    firedRules.push(...autoRes.matched.map((m) => m.id));
+    const ad = autoRes.draft;
 
     db.insert(transactions).values({
       id,
       userId,
-      categoryId: autoRes.categoryId || null,
-      paymentMethodId: options.paymentMethodId ?? null,
-      type: normalized.type,
+      categoryId: ad.categoryId ?? null,
+      paymentMethodId: ad.paymentMethodId ?? null,
+      type: ad.type,
       amount: normalized.amount,
       currency: normalized.currency,
-      description: normalized.description,
-      notes: normalized.notes,
+      description: ad.description,
+      notes: ad.notes ?? null,
       importRef: normalized.reference || null,
       date: normalized.date,
-      tags: JSON.stringify(autoRes.tags),
+      tags: JSON.stringify(ad.tags),
       createdAt: ts,
       updatedAt: ts,
     }).run();
@@ -378,10 +386,12 @@ export async function importTransactions(userId: string, rows: ImportRow[], opti
 
     const created = db.select().from(transactions).where(eq(transactions.id, id)).get();
     if (created) {
-      await triggerWebhooks(userId, 'transaction.created', { ...created, tags: autoRes.tags });
+      await triggerWebhooks(userId, 'transaction.created', { ...created, tags: ad.tags });
+      for (const r of autoRes.webhookRules) await triggerWebhooks(userId, 'rule.matched', { rule: r, transactionId: id, transaction: ad }).catch(() => {});
     }
   }
 
+  recordMatches(firedRules);
   return { imported, skipped, totals: { income, expense } };
 }
 

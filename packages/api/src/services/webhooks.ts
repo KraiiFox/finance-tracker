@@ -3,7 +3,7 @@ import { webhooks } from '../db/schema.js';
 import { eq, and } from 'drizzle-orm';
 import { signWebhookPayload, now, safeJsonParse } from '../utils/helpers.js';
 
-type WebhookEvent = 'transaction.created' | 'transaction.updated' | 'transaction.deleted' | 'bill.created' | 'bill.updated' | 'bill.deleted' | 'bill.paid' | 'webhook.test';
+type WebhookEvent = 'transaction.created' | 'transaction.updated' | 'transaction.deleted' | 'bill.created' | 'bill.updated' | 'bill.deleted' | 'bill.paid' | 'rule.matched' | 'webhook.test';
 
 function isAllowedWebhookUrl(targetUrl: string): boolean {
   try {

@@ -590,7 +590,7 @@
     <p>Are you sure you want to delete this transaction? This action cannot be undone.</p>
     <div style="display:flex;justify-content:flex-end;gap:10px;">
       <button type="button" class="btn btn-secondary" onclick={() => showDeleteModal = false}>Cancel</button>
-      <button type="button" class="btn btn-danger" onclick={handleDelete}>Delete</button>
+      <button type="button" class="btn btn-danger-solid" onclick={handleDelete}>Delete</button>
     </div>
   </div>
 </Modal>

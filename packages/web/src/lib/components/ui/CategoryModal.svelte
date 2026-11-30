@@ -90,7 +90,7 @@
 
 <Modal
   {open}
-  title={isEditing ? 'Edit Category' : 'Create Custom Category'}
+  title={isEditing ? 'Edit category' : 'New category'}
   {onclose}
   size="md"
 >
@@ -129,7 +129,7 @@
     <!-- Form Fields -->
     <div class="form-grid">
       <div class="form-group">
-        <label class="form-label" for="cm-name">Category Name</label>
+        <label class="form-label" for="cm-name">Name</label>
         <input
           id="cm-name"
           type="text"
@@ -142,7 +142,7 @@
       <!-- Emoji Selection -->
       <div class="form-group">
         <div class="label-row">
-          <label class="form-label" for="cm-icon">Category Emoji / Icon</label>
+          <label class="form-label" for="cm-icon">Icon</label>
           <input
             type="text"
             id="cm-icon"
@@ -170,7 +170,7 @@
       <!-- Theme Color & Custom Color Picker -->
       <div class="form-group">
         <div class="label-row">
-          <label class="form-label" for="cm-color">Theme Color</label>
+          <label class="form-label" for="cm-color">Colour</label>
           <div class="color-picker-wrapper">
             <span class="color-hex-label">{color.toUpperCase()}</span>
             <input
@@ -209,7 +209,7 @@
         {#if saving}
           <LoadingSpinner size={16} color="currentColor" />
         {:else}
-          {isEditing ? 'Save Category' : 'Create Category'}
+          {isEditing ? 'Save changes' : 'Create category'}
         {/if}
       </button>
     </div>
@@ -223,57 +223,19 @@
     gap: 16px;
   }
 
-  .type-tabs-container {
-    display: flex;
-    background: color-mix(in srgb, var(--color-text-primary) 5%, transparent);
-    padding: 4px;
-    border-radius: var(--radius-lg);
-    border: 1px solid color-mix(in srgb, var(--color-text-primary) 8%, transparent);
-    gap: 4px;
-  }
 
-  .type-tab {
-    flex: 1;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 8px 12px;
-    border: none;
-    background: transparent;
-    color: var(--color-text-muted);
-    font-weight: 600;
-    font-size: 0.812rem;
-    border-radius: 8px;
-    cursor: pointer;
-    transition: all 0.15s ease;
-  }
 
-  .type-tab.expense.active {
-    background: var(--color-bg-card);
-    color: var(--color-expense);
-    box-shadow: var(--shadow-sm), 0 0 0 1px var(--color-border);
-  }
 
-  .type-tab.income.active {
-    background: var(--color-bg-card);
-    color: var(--color-income);
-    box-shadow: var(--shadow-sm), 0 0 0 1px var(--color-border);
-  }
 
-  .type-tab.both.active {
-    background: var(--color-bg-card);
-    color: var(--color-text-primary);
-    box-shadow: var(--shadow-sm), 0 0 0 1px var(--color-border);
-  }
 
   .preview-card {
     display: flex;
     align-items: center;
     gap: 14px;
     padding: 14px 16px;
-    border: 1px solid var(--color-border);
-    border-radius: var(--radius-lg);
-    transition: all 0.15s ease;
+    border: 0;
+    border-radius: 22px;
+    transition: background-color 0.25s ease;
   }
 
   .preview-text {
@@ -283,8 +245,8 @@
   }
 
   .preview-title {
-    font-size: 1rem;
-    font-weight: 600;
+    font-size: 1.071rem;
+    font-weight: 800;
     color: var(--color-text);
   }
 
@@ -309,10 +271,10 @@
 
   .custom-emoji-input {
     width: 150px;
-    padding: 4px 8px;
-    background: color-mix(in srgb, var(--color-text-primary) 5%, transparent);
-    border: 1px solid var(--color-border);
-    border-radius: 8px;
+    padding: 6px 12px;
+    background: var(--color-bg-elevated);
+    border: 0;
+    border-radius: 999px;
     color: var(--color-text);
     font-size: 0.812rem;
     outline: none;
@@ -325,10 +287,10 @@
     gap: 4px;
     max-height: 120px;
     overflow-y: auto;
-    padding: 6px;
-    background: rgba(0, 0, 0, 0.2);
-    border: 1px solid var(--color-border);
-    border-radius: var(--radius-lg);
+    padding: 8px;
+    background: var(--color-bg-elevated);
+    border: 0;
+    border-radius: 20px;
   }
 
   .emoji-btn {
@@ -337,22 +299,23 @@
     justify-content: center;
     font-size: 1.15rem;
     background: transparent;
-    border: 1px solid transparent;
-    border-radius: 8px;
-    padding: 4px 0;
+    border: 0;
+    border-radius: 50%;
+    aspect-ratio: 1;
+    padding: 0;
     cursor: pointer;
-    transition: all 0.12s ease;
+    transition: background-color 0.12s ease, transform 0.2s var(--ease-spring);
   }
 
   .emoji-btn:hover {
-    background: color-mix(in srgb, var(--color-text-primary) 10%, transparent);
-    transform: scale(1.15);
+    background: var(--color-bg-card);
+    transform: scale(1.18);
   }
 
   .emoji-btn.selected {
-    background: color-mix(in srgb, var(--color-accent) 25%, transparent);
-    border-color: var(--color-accent);
-    transform: scale(1.2);
+    background: var(--color-bg-card);
+    box-shadow: 0 0 0 2px var(--color-accent);
+    transform: scale(1.12);
   }
 
   .color-picker-wrapper {
@@ -404,13 +367,6 @@
     box-shadow: 0 0 0 2px var(--color-text-primary);
   }
 
-  .form-actions {
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 10px;
-    margin-top: 8px;
-  }
 
   @media (max-width: 520px) {
     .emoji-picker-grid {

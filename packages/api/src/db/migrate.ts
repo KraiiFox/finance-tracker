@@ -178,6 +178,33 @@ export function runMigrations() {
     sqlite.exec(`ALTER TABLE recurring_bills ADD COLUMN payment_method_id TEXT REFERENCES payment_methods(id) ON DELETE SET NULL`);
   }
 
+  // Automation rules v2: conditions/actions engine
+  const ruleCols = (sqlite.prepare('PRAGMA table_info(automation_rules)').all() as Array<{ name: string }>).map((c) => c.name);
+  const addRuleCol = (name: string, ddl: string) => { if (!ruleCols.includes(name)) sqlite.exec(`ALTER TABLE automation_rules ADD COLUMN ${ddl}`); };
+  addRuleCol('match_mode', `match_mode TEXT NOT NULL DEFAULT 'all'`);
+  addRuleCol('conditions', `conditions TEXT NOT NULL DEFAULT '[]'`);
+  addRuleCol('actions', `actions TEXT NOT NULL DEFAULT '[]'`);
+  addRuleCol('priority', `priority INTEGER NOT NULL DEFAULT 100`);
+  addRuleCol('overwrite', `overwrite INTEGER NOT NULL DEFAULT 0`);
+  addRuleCol('stop_processing', `stop_processing INTEGER NOT NULL DEFAULT 0`);
+  addRuleCol('match_count', `match_count INTEGER NOT NULL DEFAULT 0`);
+  addRuleCol('last_matched_at', `last_matched_at TEXT`);
+  // Convert legacy keyword rules into conditions/actions once
+  sqlite.exec(`
+    UPDATE automation_rules
+    SET conditions = json_array(json_object('field', 'description', 'operator', 'contains', 'value', match_keyword))
+    WHERE (conditions IS NULL OR conditions = '[]') AND coalesce(match_keyword, '') <> '';
+    UPDATE automation_rules
+    SET actions = (
+      SELECT json_group_array(json(a)) FROM (
+        SELECT json_object('type', 'set_category', 'value', category_id) AS a WHERE category_id IS NOT NULL
+        UNION ALL
+        SELECT json_object('type', 'add_tags', 'values', json(auto_tags)) WHERE json_array_length(auto_tags) > 0
+      )
+    )
+    WHERE (actions IS NULL OR actions = '[]');
+  `);
+
   // Global (non-per-user) settings — e.g. allow_registration
   sqlite.exec(`
     CREATE TABLE IF NOT EXISTS app_settings (

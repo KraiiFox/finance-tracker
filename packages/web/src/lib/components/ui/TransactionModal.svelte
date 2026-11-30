@@ -196,7 +196,7 @@
 
 <Modal
   {open}
-  title={isEditing ? (transactionToEdit ? 'Edit Transaction' : 'Edit Recurring Bill') : 'Log Financial Entry'}
+  title={isEditing ? (transactionToEdit ? 'Edit transaction' : 'Edit bill') : 'New entry'}
   {onclose}
   size="md"
 >
@@ -411,7 +411,7 @@
         {#if saving}
           <LoadingSpinner size={16} color="currentColor" />
         {:else}
-          {isEditing ? 'Save Changes' : (activeTab === 'transaction' ? 'Save Transaction' : 'Save Recurring Bill')}
+          {isEditing ? 'Save changes' : (activeTab === 'transaction' ? 'Save entry' : 'Save bill')}
         {/if}
       </button>
     </div>
@@ -425,99 +425,30 @@
     gap: 16px;
   }
 
-  .mode-tabs {
-    display: flex;
-    background: color-mix(in srgb, var(--color-text-primary) 5%, transparent);
-    padding: 4px;
-    border-radius: var(--radius-lg);
-    border: 1px solid color-mix(in srgb, var(--color-text-primary) 8%, transparent);
-    gap: 4px;
-  }
 
-  .mode-tab {
-    flex: 1;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    padding: 8px 12px;
-    border: none;
-    background: transparent;
-    color: var(--color-text-muted);
-    font-weight: 600;
-    font-size: 0.812rem;
-    border-radius: 8px;
-    cursor: pointer;
-    transition: all 0.15s ease;
-  }
 
-  .mode-tab.active {
-    background: var(--color-bg-card);
-    color: var(--color-text-primary);
-    box-shadow: var(--shadow-sm), 0 0 0 1px var(--color-border);
-  }
 
-  .type-toggle {
-    display: flex;
-    background: color-mix(in srgb, var(--color-text-primary) 5%, transparent);
-    padding: 4px;
-    border-radius: var(--radius-lg);
-    border: 1px solid color-mix(in srgb, var(--color-text-primary) 8%, transparent);
-    gap: 4px;
-  }
 
-  .type-btn {
-    flex: 1;
-    padding: 8px 12px;
-    border: none;
-    background: transparent;
-    color: var(--color-text-muted);
-    font-weight: 600;
-    font-size: 0.812rem;
-    border-radius: 8px;
-    cursor: pointer;
-    transition: all 0.15s ease;
-  }
 
-  .type-btn.expense.active {
-    background: var(--color-bg-card);
-    color: var(--color-expense);
-    box-shadow: var(--shadow-sm), 0 0 0 1px var(--color-border);
-  }
 
-  .type-btn.income.active {
-    background: var(--color-bg-card);
-    color: var(--color-income);
-    box-shadow: var(--shadow-sm), 0 0 0 1px var(--color-border);
-  }
 
-  .amount-hero {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: var(--color-bg-elevated);
-    border: 1px solid var(--color-border);
-    border-radius: var(--radius-lg);
-    padding: 12px 16px;
-    gap: 8px;
-  }
 
   .currency-selector-group {
     display: flex;
     align-items: center;
-    background: color-mix(in srgb, var(--color-text-primary) 8%, transparent);
-    border: 1px solid var(--color-border-strong);
-    border-radius: 10px;
-    padding: 3px 6px;
+    background: var(--color-bg-card);
+    border: 0;
+    border-radius: 999px;
+    padding: 4px 10px;
     gap: 2px;
     flex-shrink: 0;
-    transition: all 0.15s ease;
+    box-shadow: var(--shadow-xs);
+    transition: box-shadow 0.15s ease;
   }
 
   .currency-selector-group:focus-within,
   .currency-selector-group:hover {
-    background: color-mix(in srgb, var(--color-text-primary) 14%, transparent);
-    border-color: var(--color-accent);
+    box-shadow: var(--shadow-sm), 0 0 0 2px var(--color-accent-muted);
   }
 
   .currency-code-input {
@@ -619,13 +550,6 @@
     padding-top: 4px;
   }
 
-  .form-actions {
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 10px;
-    margin-top: 8px;
-  }
 
   @media (max-width: 520px) {
     .form-grid-2 {

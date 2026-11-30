@@ -5,7 +5,7 @@ import { transactions, categories, paymentMethods, settings } from '../db/schema
 import { eq, and, desc, gte, lte, like, sql } from 'drizzle-orm';
 import { generateId, now, safeJsonParse } from '../utils/helpers.js';
 import { triggerWebhooks } from '../services/webhooks.js';
-import { evaluateAutomationRules } from '../services/automation.js';
+import { applyRulesForNewTransaction, loadActiveRules, runRules, recordMatches } from '../services/automation.js';
 
 const TransactionSchema = z.object({
   type: z.enum(['income', 'expense']),
@@ -110,32 +110,38 @@ const transactionRoutes: FastifyPluginAsync = async (fastify) => {
     const ts = now();
     const { tags: initialTags, categoryId: initialCatId, description, notes, ...rest } = body.data;
 
-    // Evaluate automation rules for keyword matches
-    const autoRes = evaluateAutomationRules(request.userId, description, notes, initialCatId, initialTags);
-    const finalCatId = autoRes.categoryId || null;
-    const finalTags = autoRes.tags;
-
     const userSetting = db.select({ currency: settings.currency }).from(settings).where(eq(settings.userId, request.userId)).get();
     const defaultCurrency = userSetting?.currency || 'USD';
     const txCurrency = body.data.currency || defaultCurrency;
 
+    // Run automation rules. Fields the user picked are respected unless a rule says to override.
+    const auto = applyRulesForNewTransaction(request.userId, {
+      description, notes: notes ?? null, amount: rest.amount, type: rest.type, currency: txCurrency,
+      categoryId: initialCatId ?? null, paymentMethodId: rest.paymentMethodId ?? null,
+      tags: initialTags ?? [], date: rest.date,
+    }, { category: !!initialCatId, paymentMethod: !!rest.paymentMethodId });
+    const d = auto.draft;
+
     db.insert(transactions).values({
       id,
       userId: request.userId,
-      description,
-      notes,
-      categoryId: finalCatId,
       ...rest,
+      description: d.description,
+      notes: d.notes ?? null,
+      type: d.type,
+      categoryId: d.categoryId ?? null,
+      paymentMethodId: d.paymentMethodId ?? null,
       currency: txCurrency,
-      tags: JSON.stringify(finalTags),
+      tags: JSON.stringify(d.tags),
       createdAt: ts,
       updatedAt: ts,
     }).run();
 
     const created = db.select().from(transactions).where(eq(transactions.id, id)).get()!;
-    await triggerWebhooks(request.userId, 'transaction.created', { ...created, tags: finalTags });
+    await triggerWebhooks(request.userId, 'transaction.created', { ...created, tags: d.tags });
+    await auto.afterInsert(id);
 
-    return reply.code(201).send({ ...created, tags: finalTags });
+    return reply.code(201).send({ ...created, tags: d.tags, appliedRules: auto.matched });
   });
 
   // GET /api/transactions/:id
@@ -184,13 +190,39 @@ const transactionRoutes: FastifyPluginAsync = async (fastify) => {
     const categoryId = body.data.categoryId !== undefined ? body.data.categoryId : existing.categoryId;
     const currentTags = body.data.tags !== undefined ? body.data.tags : safeJsonParse<string[]>(existing.tags, []);
 
-    const autoRes = evaluateAutomationRules(request.userId, description, notes, categoryId, currentTags);
+    // Re-run rules only when what rules look at changed — so manual edits
+    // to category/tags aren't silently undone.
+    const contentChanged =
+      (body.data.description !== undefined && body.data.description !== existing.description) ||
+      (body.data.notes !== undefined && body.data.notes !== existing.notes) ||
+      (body.data.amount !== undefined && body.data.amount !== existing.amount) ||
+      (body.data.type !== undefined && body.data.type !== existing.type);
 
     const { tags, ...rest } = body.data;
+    let next = {
+      description, notes: notes ?? null,
+      type: (body.data.type ?? existing.type) as 'income' | 'expense',
+      categoryId: categoryId ?? null,
+      paymentMethodId: (body.data.paymentMethodId !== undefined ? body.data.paymentMethodId : existing.paymentMethodId) ?? null,
+      tags: currentTags,
+    };
+    if (contentChanged) {
+      const res = runRules(loadActiveRules(request.userId), {
+        ...next, amount: body.data.amount ?? existing.amount, currency: body.data.currency ?? existing.currency,
+        date: body.data.date ?? existing.date,
+      }, { category: !!next.categoryId, paymentMethod: !!next.paymentMethodId });
+      recordMatches(res.matched.map((m) => m.id));
+      next = { ...next, ...res.draft, notes: res.draft.notes ?? null, categoryId: res.draft.categoryId ?? null, paymentMethodId: res.draft.paymentMethodId ?? null };
+    }
+
     db.update(transactions).set({
       ...rest,
-      categoryId: autoRes.categoryId || null,
-      tags: JSON.stringify(autoRes.tags),
+      description: next.description,
+      notes: next.notes,
+      type: next.type,
+      categoryId: next.categoryId,
+      paymentMethodId: next.paymentMethodId,
+      tags: JSON.stringify(next.tags),
       updatedAt: now(),
     }).where(eq(transactions.id, id)).run();
 

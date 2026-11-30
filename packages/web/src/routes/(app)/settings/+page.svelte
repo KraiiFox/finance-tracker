@@ -1467,7 +1467,7 @@
     <div class="form-group">
       <span class="form-label">Subscribed Events</span>
       <div style="display:flex;flex-direction:column;gap:6px;">
-        {#each ['transaction.created', 'transaction.updated', 'transaction.deleted', 'bill.created', 'bill.paid'] as evt}
+        {#each ['transaction.created', 'transaction.updated', 'transaction.deleted', 'bill.created', 'bill.paid', 'rule.matched'] as evt}
           <label style="display:flex;align-items:center;gap:8px;font-size:0.886rem;cursor:pointer;">
             <input type="checkbox" checked={webhookEvents.includes(evt)} onchange={() => toggleEvent(evt)} />
             <code>{evt}</code>
@@ -1791,11 +1791,12 @@
       scroll-snap-type: x mandatory;
       scrollbar-width: none;
       -webkit-overflow-scrolling: touch;
-      padding: 4px;
-      gap: 6px;
+      padding: 5px;
+      gap: 4px;
       background: var(--color-bg-card);
-      border: 1px solid var(--color-border);
-      border-radius: var(--radius-lg);
+      border: 0;
+      border-radius: 999px;
+      position: static;
     }
     .settings-nav::-webkit-scrollbar { display: none; }
 
@@ -1840,35 +1841,41 @@
 
   .settings-nav {
     width: 240px;
-    padding: 8px;
+    padding: 10px;
     display: flex;
     flex-direction: column;
     gap: 2px;
     flex-shrink: 0;
+    align-self: flex-start;
+    position: sticky;
+    top: 16px;
   }
 
   .settings-nav-item {
     display: flex;
     align-items: center;
-    gap: 10px;
-    padding: 10px 12px;
-    border-radius: var(--radius);
+    gap: 12px;
+    padding: 11px 14px;
+    border-radius: 16px;
     color: var(--color-text-secondary);
-    font-size: 0.886rem;
-    font-weight: 500;
-    transition: background 100ms ease, color 100ms ease;
+    font-size: 0.929rem;
+    font-weight: 700;
+    transition: background-color 0.15s ease, color 0.15s ease, transform 0.15s var(--ease-spring);
     width: 100%;
     text-align: left;
     cursor: pointer;
   }
   .settings-nav-item:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
-  .settings-nav-item.active { background: var(--color-accent-subtle); color: var(--color-accent); }
+  .settings-nav-item:active { transform: scale(0.97); }
+  .settings-nav-item.active { background: var(--color-primary); color: var(--color-on-primary); box-shadow: var(--shadow-sm); }
 
   .settings-content {
     flex: 1;
     min-width: 0;
-    padding: 28px;
+    padding: 28px 32px;
+    animation: fadeIn 0.3s var(--ease-out) both;
   }
+  .settings-content :global(h3) { font-size: 1.286rem; font-weight: 800; letter-spacing: -0.025em; }
 
   /* Mobile User Card Styling */
   .mobile-user-card {

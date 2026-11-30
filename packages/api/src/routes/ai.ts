@@ -2,6 +2,8 @@ import { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { db } from '../db/index.js';
 import { aiConversations, settings, transactions, categories, paymentMethods, recurringBills, budgets, automationRules } from '../db/schema.js';
+import { applyRulesForNewTransaction, applyRulesRetroactively } from '../services/automation.js';
+import { sqlite as sqliteDb } from '../db/index.js';
 import { eq, and, gte, lte, sql, desc, like } from 'drizzle-orm';
 import { generateId, now, startOfPeriod, endOfPeriod, addPeriod, todayString } from '../utils/helpers.js';
 import { triggerWebhooks } from '../services/webhooks.js';
@@ -353,15 +355,21 @@ const AI_TOOLS: OpenAI.ChatCompletionTool[] = [
     type: 'function',
     function: {
       name: 'create_auto_rule',
-      description: 'Create an automated categorization rule (e.g. if description contains Starbucks, automatically assign Coffee category).',
+      description: 'Create an automation rule that runs on every new transaction. Conditions: description keyword, optional amount range and type. Actions: set category, set payment method, add tags, rename. Example: if description contains "Grab" and amount over 20 → category Transport, payment method TNG eWallet, tag #ride.',
       parameters: {
         type: 'object',
         required: ['ruleName', 'matchKeyword'],
         properties: {
           ruleName: { type: 'string', description: 'Name of the rule' },
-          matchKeyword: { type: 'string', description: 'Keyword to match in transaction description (e.g. Starbucks, Uber, Gas)' },
-          categoryName: { type: 'string', description: 'Category to auto-assign' },
-          autoTags: { type: 'array', items: { type: 'string' }, description: 'Tags to auto-assign' },
+          matchKeyword: { type: 'string', description: 'Keyword to match in transaction description (e.g. Starbucks, Uber, Gas). Use commas for "any of" (e.g. "uber, grab, lyft").' },
+          transactionType: { type: 'string', enum: ['income', 'expense'], description: 'Only match this type' },
+          minAmount: { type: 'number', description: 'Only match amounts at or above this' },
+          maxAmount: { type: 'number', description: 'Only match amounts at or below this' },
+          categoryName: { type: 'string', description: 'Category to assign' },
+          paymentMethodName: { type: 'string', description: 'Payment method to assign' },
+          autoTags: { type: 'array', items: { type: 'string' }, description: 'Tags to add' },
+          renameTo: { type: 'string', description: 'Clean name to give matching transactions' },
+          applyToExisting: { type: 'boolean', description: 'Also apply the rule to past transactions' },
         },
       },
     },
@@ -758,21 +766,26 @@ async function executeTool(userId: string, name: string, args: Record<string, an
     const paymentMethodId = args.paymentMethodName ? await findPaymentMethodByName(userId, args.paymentMethodName) : null;
     const tags = Array.isArray(args.tags) ? args.tags : [];
 
+    const auto = applyRulesForNewTransaction(userId, {
+      description: args.description, notes: args.notes || null, amount: args.amount, type: args.type,
+      currency: args.currency || userCurrency, categoryId, paymentMethodId, tags, date: txDate,
+    }, { category: !!categoryId, paymentMethod: !!paymentMethodId });
     db.insert(transactions).values({
       id,
       userId,
-      type: args.type,
+      type: auto.draft.type,
       amount: args.amount,
       currency: args.currency || userCurrency,
-      description: args.description,
+      description: auto.draft.description,
       date: txDate,
-      categoryId,
-      paymentMethodId,
-      notes: args.notes || null,
-      tags: JSON.stringify(tags),
+      categoryId: auto.draft.categoryId ?? null,
+      paymentMethodId: auto.draft.paymentMethodId ?? null,
+      notes: auto.draft.notes ?? null,
+      tags: JSON.stringify(auto.draft.tags),
       createdAt: ts,
       updatedAt: ts,
     }).run();
+    await auto.afterInsert(id);
 
     const created = db.select().from(transactions).where(eq(transactions.id, id)).get()!;
     await triggerWebhooks(userId, 'transaction.created', { ...created, tags });
@@ -934,20 +947,26 @@ async function executeTool(userId: string, name: string, args: Record<string, an
 
     const txId = generateId();
     const ts = now();
+    const auto = applyRulesForNewTransaction(userId, {
+      description: `${bill.name} (recurring)`, amount: bill.amount, type: 'expense', currency: bill.currency,
+      categoryId: bill.categoryId, paymentMethodId: bill.paymentMethodId, tags: ['recurring', 'bill'], date: payDate,
+    }, { category: !!bill.categoryId, paymentMethod: !!bill.paymentMethodId });
     db.insert(transactions).values({
       id: txId,
       userId,
-      categoryId: bill.categoryId,
-      paymentMethodId: bill.paymentMethodId,
-      type: 'expense',
+      categoryId: auto.draft.categoryId ?? null,
+      paymentMethodId: auto.draft.paymentMethodId ?? null,
+      type: auto.draft.type,
       amount: bill.amount,
       currency: bill.currency,
-      description: `${bill.name} (recurring)`,
+      description: auto.draft.description,
+      notes: auto.draft.notes ?? null,
       date: payDate,
-      tags: JSON.stringify(['recurring', 'bill']),
+      tags: JSON.stringify(auto.draft.tags),
       createdAt: ts,
       updatedAt: ts,
     }).run();
+    await auto.afterInsert(txId);
 
     await triggerWebhooks(userId, 'bill.paid', { billId: bill.id, transactionId: txId, amount: bill.amount });
     return {
@@ -1046,21 +1065,49 @@ async function executeTool(userId: string, name: string, args: Record<string, an
   if (name === 'create_auto_rule') {
     const id = generateId();
     const categoryId = args.categoryName ? await findCategoryByName(userId, args.categoryName) : null;
-    const autoTags = Array.isArray(args.autoTags) ? args.autoTags : [];
+    const paymentMethodId = args.paymentMethodName ? await findPaymentMethodByName(userId, args.paymentMethodName) : null;
+    const autoTags: string[] = Array.isArray(args.autoTags) ? args.autoTags : [];
+    const kw = String(args.matchKeyword ?? '').trim();
+    const conditions: Record<string, unknown>[] = [
+      kw.includes(',')
+        ? { field: 'description', operator: 'contains_any', values: kw.split(',').map((x: string) => x.trim()).filter(Boolean) }
+        : { field: 'description', operator: 'contains', value: kw },
+    ];
+    if (args.transactionType === 'income' || args.transactionType === 'expense') conditions.push({ field: 'type', operator: 'is', value: args.transactionType });
+    if (typeof args.minAmount === 'number' && typeof args.maxAmount === 'number') conditions.push({ field: 'amount', operator: 'between', value: args.minAmount, value2: args.maxAmount });
+    else if (typeof args.minAmount === 'number') conditions.push({ field: 'amount', operator: 'gte', value: args.minAmount });
+    else if (typeof args.maxAmount === 'number') conditions.push({ field: 'amount', operator: 'lte', value: args.maxAmount });
+    const actions: Record<string, unknown>[] = [];
+    if (categoryId) actions.push({ type: 'set_category', value: categoryId });
+    if (paymentMethodId) actions.push({ type: 'set_payment_method', value: paymentMethodId });
+    if (autoTags.length) actions.push({ type: 'add_tags', values: autoTags });
+    if (args.renameTo) actions.push({ type: 'rename', value: String(args.renameTo) });
+    if (actions.length === 0) return { success: false, error: 'A rule needs at least one action (category, payment method, tags or rename).' };
 
+    const maxPri = (sqliteDb.prepare('SELECT max(priority) AS p FROM automation_rules WHERE user_id = ?').get(userId) as { p: number | null })?.p ?? 0;
     db.insert(automationRules).values({
       id,
       userId,
       name: args.ruleName,
-      matchKeyword: args.matchKeyword,
+      matchKeyword: kw,
       categoryId,
       autoTags: JSON.stringify(autoTags),
+      matchMode: 'all',
+      conditions: JSON.stringify(conditions),
+      actions: JSON.stringify(actions),
+      priority: maxPri + 10,
       isActive: true,
       createdAt: now(),
     }).run();
 
-    return { success: true, action: 'create_auto_rule', message: `Created automation rule "${args.ruleName}" matching keyword "${args.matchKeyword}"`, id };
+    let applied = '';
+    if (args.applyToExisting) {
+      const r = applyRulesRetroactively(userId, [id]);
+      applied = ` and updated ${r.updatedCount} existing transaction(s)`;
+    }
+    return { success: true, action: 'create_auto_rule', message: `Created automation rule "${args.ruleName}"${applied}`, id };
   }
+
 
   return { error: `Tool ${name} not found` };
 }

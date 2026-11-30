@@ -86,13 +86,13 @@
 
 <Modal
   {open}
-  title={editingMethod ? 'Edit Payment Method' : 'Add Payment Method'}
+  title={editingMethod ? 'Edit payment method' : 'New payment method'}
   {onclose}
   size="sm"
 >
   <form onsubmit={(e) => { e.preventDefault(); handleSubmit(); }} class="pm-form">
     <div class="form-group">
-      <label class="form-label" for="pm-name">Payment Method Name</label>
+      <label class="form-label" for="pm-name">Name</label>
       <input
         id="pm-name"
         type="text"
@@ -103,7 +103,7 @@
     </div>
 
     <div class="form-group">
-      <label class="form-label">Accent Color</label>
+      <span class="form-label">Colour</span>
       <div class="color-palette">
         {#each PRESET_COLORS as c}
           <button
@@ -121,14 +121,14 @@
     <div class="form-group checkbox-group">
       <label class="checkbox-label">
         <input type="checkbox" bind:checked={isDefault} />
-        <span>Set as default payment method</span>
+        <span>Use as my default payment method</span>
       </label>
     </div>
 
     <div class="modal-actions">
       <button type="button" class="btn btn-secondary" onclick={onclose}>Cancel</button>
       <button type="submit" class="btn btn-primary" disabled={saving}>
-        {saving ? 'Saving...' : editingMethod ? 'Update' : 'Create'}
+        {saving ? 'Saving…' : editingMethod ? 'Save changes' : 'Add payment method'}
       </button>
     </div>
   </form>
@@ -140,37 +140,14 @@
     flex-direction: column;
     gap: 16px;
   }
-  .form-group {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-  .form-label {
-    font-size: 0.85rem;
-    font-weight: 500;
-    color: var(--text-secondary);
-  }
-  .form-input {
-    width: 100%;
-    padding: 10px 14px;
-    background: var(--color-bg-card);
-    border: 1px solid var(--color-border-strong);
-    border-radius: 8px;
-    color: var(--text-primary, var(--color-text-primary));
-    font-size: 0.95rem;
-  }
-  .form-input:focus {
-    outline: none;
-    border-color: var(--accent-primary, var(--color-accent));
-  }
   .color-palette {
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
   }
   .color-dot {
-    width: 28px;
-    height: 28px;
+    width: 32px;
+    height: 32px;
     border-radius: 50%;
     border: 2px solid transparent;
     cursor: pointer;
@@ -200,21 +177,5 @@
     justify-content: flex-end;
     gap: 10px;
     margin-top: 12px;
-  }
-  .btn {
-    padding: 8px 16px;
-    border-radius: 8px;
-    font-size: 0.9rem;
-    font-weight: 500;
-    cursor: pointer;
-    border: none;
-  }
-  .btn-secondary {
-    background: var(--bg-tertiary, var(--color-border));
-    color: var(--text-secondary, var(--color-text-secondary));
-  }
-  .btn-primary {
-    background: var(--color-primary);
-    color: var(--color-on-primary);
   }
 </style>

@@ -426,6 +426,8 @@ a.text-accent:hover { color: var(--color-accent-hover); text-decoration: underli
 .btn-ghost:hover { background: var(--color-bg-active); color: var(--color-text-primary); }
 
 .btn-danger { background: var(--color-expense-subtle); color: var(--color-expense); }
+.btn-danger-solid { background: var(--color-expense); color: #fff; }
+.btn-danger-solid:hover { filter: brightness(1.06); box-shadow: 0 8px 18px -8px var(--color-expense); }
 .btn-danger:hover { background: var(--color-expense); color: #fff; }
 
 .btn-sm { height: 32px; padding: 0 14px; font-size: 0.857rem; }
@@ -655,6 +657,75 @@ tbody tr:hover { background: var(--color-bg-hover); }
   border-top: 1px solid var(--color-border);
 }
 
+/* Modal chrome */
+.modal-overlay { backdrop-filter: blur(6px) saturate(1.1); }
+.modal-header { margin-bottom: 18px; }
+.modal-header h3 { font-size: 1.5rem; font-weight: 800; letter-spacing: -0.035em; line-height: 1.15; }
+.modal-header .btn-icon {
+  width: 36px; height: 36px;
+  background: var(--color-bg-elevated);
+  color: var(--color-text-secondary);
+  transition: transform 0.25s var(--ease-spring), background-color 0.15s ease;
+}
+.modal-header .btn-icon:hover { background: var(--color-bg-active); color: var(--color-text-primary); transform: rotate(90deg); }
+.modal-footer { border-top: 0; padding-top: 4px; margin-top: 20px; gap: 10px; }
+.modal-body > p { font-weight: 500; line-height: 1.55; }
+
+/* Shared pill toggles used inside modals */
+.mode-tabs, .type-toggle, .type-tabs-container, .period-tabs-container {
+  display: flex;
+  gap: 4px;
+  padding: 5px;
+  background: var(--color-bg-elevated);
+  border: 0;
+  border-radius: 999px;
+}
+.mode-tab, .type-btn, .type-tab, .period-tab {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font: inherit;
+  font-weight: 700;
+  font-size: 0.893rem;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease, transform 0.15s var(--ease-spring);
+}
+.mode-tab:hover, .type-btn:hover, .type-tab:hover, .period-tab:hover { color: var(--color-text-primary); }
+.mode-tab:active, .type-btn:active, .type-tab:active, .period-tab:active { transform: scale(0.96); }
+.mode-tab.active, .type-btn.active, .type-tab.active, .period-tab.active {
+  background: var(--color-bg-card);
+  color: var(--color-text-primary);
+  box-shadow: var(--shadow-sm);
+}
+.type-btn.expense.active, .type-tab.expense.active { color: var(--color-expense); }
+.type-btn.income.active, .type-tab.income.active { color: var(--color-income); }
+
+/* Big amount entry */
+.amount-hero {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 8px;
+  padding: 20px 18px;
+  background: var(--color-bg-elevated);
+  border: 0;
+  border-radius: 22px;
+  transition: box-shadow 0.2s ease, background-color 0.2s ease;
+}
+.amount-hero:focus-within { background: var(--color-bg-card); box-shadow: var(--ring), inset 0 0 0 1px var(--color-accent-muted); }
+
+.form-actions { display: flex; justify-content: flex-end; gap: 10px; padding-top: 6px; margin-top: 4px; border: 0; }
+
 /* ===== Misc ===== */
 .divider { height: 1px; background: var(--color-border); width: 100%; }
 .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -808,7 +879,6 @@ button { -webkit-tap-highlight-color: transparent; }
 .page { animation: pageIn 0.32s var(--ease-out) both; }
 
 /* Toast entrance */
-.toast { animation: toastIn 0.32s var(--ease-out) both; }
 @keyframes toastIn { from { opacity: 0; transform: translateY(8px) scale(0.98); } to { opacity: 1; transform: none; } }
 
 @keyframes navPop { from { transform: scale(0.8); } to { transform: scale(1); } }
@@ -860,6 +930,7 @@ button { -webkit-tap-highlight-color: transparent; }
 
   /* Prevent iOS Safari zoom on focus */
   input, select, textarea { font-size: 16px !important; }
+  input.amount-input { font-size: 2.4rem !important; }
   .input, .form-input { height: 46px; }
 
   /* Bottom-sheet modals */

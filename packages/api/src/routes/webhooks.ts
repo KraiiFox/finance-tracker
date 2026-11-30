@@ -9,7 +9,7 @@ import { sendWebhook } from '../services/webhooks.js';
 const WebhookSchema = z.object({
   name: z.string().min(1).max(200),
   url: z.string().url(),
-  events: z.array(z.enum(['transaction.created', 'transaction.updated', 'transaction.deleted', 'bill.created', 'bill.paid'])),
+  events: z.array(z.enum(['transaction.created', 'transaction.updated', 'transaction.deleted', 'bill.created', 'bill.paid', 'rule.matched'])),
   isActive: z.boolean().default(true),
 });
 
