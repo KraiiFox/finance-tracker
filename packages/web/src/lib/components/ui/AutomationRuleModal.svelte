@@ -140,7 +140,7 @@
         disabled={saving || !ruleName.trim() || !matchKeyword.trim()}
       >
         {#if saving}
-          <LoadingSpinner size={16} color="#ffffff" />
+          <LoadingSpinner size={16} color="currentColor" />
         {:else}
           Save Automation Rule
         {/if}
@@ -181,15 +181,15 @@
   }
 
   .flow-badge.if {
-    background: rgba(245, 158, 11, 0.2);
-    color: #FBBF24;
-    border: 1px solid rgba(245, 158, 11, 0.3);
+    background: color-mix(in srgb, var(--color-warning) 20%, transparent);
+    color: var(--color-warning);
+    border: 1px solid color-mix(in srgb, var(--color-warning) 30%, transparent);
   }
 
   .flow-badge.then {
-    background: rgba(99, 102, 241, 0.2);
-    color: #818CF8;
-    border: 1px solid rgba(99, 102, 241, 0.3);
+    background: color-mix(in srgb, var(--color-accent) 20%, transparent);
+    color: var(--color-accent);
+    border: 1px solid color-mix(in srgb, var(--color-accent) 30%, transparent);
   }
 
   .flow-text {

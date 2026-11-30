@@ -1,6 +1,7 @@
 <script lang="ts">
   import '../app.css';
   import '../lib/styles/mobile.css';
+  import '$lib/theme';
   import { onMount } from 'svelte';
   import { registerSW } from 'virtual:pwa-register';
   import { pwaInfo } from 'virtual:pwa-info';

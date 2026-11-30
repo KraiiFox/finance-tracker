@@ -124,7 +124,7 @@
   }
 
   .currency-btn.is-active {
-    border-color: rgba(99, 102, 241, 0.35);
+    border-color: color-mix(in srgb, var(--color-accent) 35%, transparent);
     background: var(--color-accent-subtle);
     color: var(--color-text-primary);
   }

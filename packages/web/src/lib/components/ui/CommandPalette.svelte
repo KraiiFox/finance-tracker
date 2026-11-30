@@ -296,9 +296,9 @@
                     {:else if item.icon === 'plus-circle'}
                       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
                     {:else if item.icon === 'arrow-up-right'}
-                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#10B981" stroke-width="2"><line x1="7" y1="17" x2="17" y2="7"/><polyline points="7 7 17 7 17 17"/></svg>
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--color-income)" stroke-width="2"><line x1="7" y1="17" x2="17" y2="7"/><polyline points="7 7 17 7 17 17"/></svg>
                     {:else if item.icon === 'arrow-down-right'}
-                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#EF4444" stroke-width="2"><line x1="7" y1="7" x2="17" y2="17"/><polyline points="17 7 17 17 7 17"/></svg>
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--color-expense)" stroke-width="2"><line x1="7" y1="7" x2="17" y2="17"/><polyline points="17 7 17 17 7 17"/></svg>
                     {:else}
                       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/></svg>
                     {/if}
@@ -340,7 +340,7 @@
     position: fixed;
     inset: 0;
     z-index: 9999;
-    background: rgba(8, 8, 14, 0.75);
+    background: var(--color-bg-overlay);
     backdrop-filter: blur(8px);
     display: flex;
     align-items: center;
@@ -351,10 +351,10 @@
   .cmd-modal {
     width: 100%;
     max-width: 620px;
-    background: #13131C;
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    border-radius: 16px;
-    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(99, 102, 241, 0.2);
+    background: var(--color-bg-card);
+    border: 1px solid color-mix(in srgb, var(--color-text-primary) 12%, transparent);
+    border-radius: var(--radius-lg);
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5), 0 0 0 1px color-mix(in srgb, var(--color-accent) 20%, transparent);
     overflow: hidden;
     display: flex;
     flex-direction: column;
@@ -372,9 +372,9 @@
     align-items: center;
     gap: 12px;
     padding: 16px 20px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-    background: rgba(255, 255, 255, 0.02);
-    color: #8888A0;
+    border-bottom: 1px solid color-mix(in srgb, var(--color-text-primary) 8%, transparent);
+    background: color-mix(in srgb, var(--color-text-primary) 2%, transparent);
+    color: var(--color-text-secondary);
   }
 
   .cmd-input {
@@ -382,19 +382,19 @@
     background: transparent;
     border: none;
     outline: none;
-    color: #F0F0F8;
+    color: var(--color-text-primary);
     font-size: 15px;
     font-weight: 400;
   }
 
   .cmd-input::placeholder {
-    color: #555568;
+    color: var(--color-text-muted);
   }
 
   .cmd-clear-btn {
     background: transparent;
     border: none;
-    color: #8888A0;
+    color: var(--color-text-secondary);
     font-size: 12px;
     cursor: pointer;
   }
@@ -402,11 +402,11 @@
   .cmd-kbd-badge {
     font-size: 11px;
     font-weight: 600;
-    background: rgba(255, 255, 255, 0.08);
-    color: #8888A0;
+    background: color-mix(in srgb, var(--color-text-primary) 8%, transparent);
+    color: var(--color-text-secondary);
     padding: 3px 7px;
     border-radius: 6px;
-    border: 1px solid rgba(255, 255, 255, 0.1);
+    border: 1px solid color-mix(in srgb, var(--color-text-primary) 10%, transparent);
   }
 
   .cmd-body {
@@ -419,7 +419,7 @@
   .cmd-empty {
     padding: 40px 20px;
     text-align: center;
-    color: #8888A0;
+    color: var(--color-text-secondary);
     font-size: 14px;
   }
 
@@ -435,10 +435,10 @@
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.7px;
-    color: #6366F1;
+    color: var(--color-accent);
     position: sticky;
     top: 0;
-    background: rgba(19, 19, 28, 0.92);
+    background: var(--color-bg-card);
     backdrop-filter: blur(6px);
     z-index: 1;
   }
@@ -458,7 +458,7 @@
   }
 
   .cmd-item.active {
-    background: rgba(99, 102, 241, 0.15);
+    background: color-mix(in srgb, var(--color-accent) 15%, transparent);
   }
 
   .cmd-item-left {
@@ -475,14 +475,14 @@
     width: 32px;
     height: 32px;
     border-radius: 8px;
-    background: rgba(255, 255, 255, 0.05);
-    color: #A0A0B8;
+    background: color-mix(in srgb, var(--color-text-primary) 5%, transparent);
+    color: var(--color-text-secondary);
     flex-shrink: 0;
   }
 
   .cmd-item.active .cmd-item-icon {
-    background: rgba(99, 102, 241, 0.25);
-    color: #6366F1;
+    background: color-mix(in srgb, var(--color-accent) 25%, transparent);
+    color: var(--color-accent);
   }
 
   .cmd-item-text {
@@ -492,7 +492,7 @@
   }
 
   .cmd-item-title {
-    color: #F0F0F8;
+    color: var(--color-text-primary);
     font-size: 14px;
     font-weight: 500;
     white-space: nowrap;
@@ -501,7 +501,7 @@
   }
 
   .cmd-item-subtext {
-    color: #8888A0;
+    color: var(--color-text-secondary);
     font-size: 12px;
     white-space: nowrap;
     overflow: hidden;
@@ -519,8 +519,8 @@
   .cmd-item-badge {
     font-size: 12px;
     font-weight: 600;
-    background: rgba(99, 102, 241, 0.15);
-    color: #818CF8;
+    background: color-mix(in srgb, var(--color-accent) 15%, transparent);
+    color: var(--color-accent);
     padding: 3px 8px;
     border-radius: 6px;
   }
@@ -530,10 +530,10 @@
     align-items: center;
     justify-content: space-between;
     padding: 10px 20px;
-    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    border-top: 1px solid color-mix(in srgb, var(--color-text-primary) 8%, transparent);
     background: rgba(0, 0, 0, 0.2);
     font-size: 12px;
-    color: #66667A;
+    color: var(--color-text-muted);
   }
 
   .cmd-hints {
@@ -542,18 +542,18 @@
   }
 
   .cmd-hints kbd {
-    background: rgba(255, 255, 255, 0.08);
+    background: color-mix(in srgb, var(--color-text-primary) 8%, transparent);
     padding: 2px 5px;
     border-radius: 4px;
     font-family: monospace;
     font-size: 10px;
-    color: #A0A0B8;
+    color: var(--color-text-secondary);
     margin-right: 3px;
   }
 
   .cmd-brand {
     font-size: 11px;
-    color: #555568;
+    color: var(--color-text-muted);
     font-weight: 500;
   }
 

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import Sidebar from './Sidebar.svelte';
+  import TopNav from './TopNav.svelte';
   import CommandPalette from '$lib/components/ui/CommandPalette.svelte';
   import { vibrate } from '$lib/components/ui/nativeFx';
   import { invalidateAll } from '$app/navigation';
@@ -144,6 +145,7 @@
 
 <div class="app-shell">
   <Sidebar />
+  <TopNav />
 
   <!-- Pull-to-refresh indicator -->
   {#if isMobile}
@@ -168,6 +170,7 @@
 <style>
   .app-shell {
     display: flex;
+    flex-direction: column;
     height: 100vh;
     height: 100dvh;
     width: 100vw;
@@ -178,8 +181,7 @@
   .main-content {
     flex: 1;
     min-width: 0;
-    height: 100vh;
-    height: 100dvh;
+    min-height: 0;
     overflow-y: auto;
     -webkit-overflow-scrolling: touch;
     overscroll-behavior-y: none;

@@ -108,85 +108,112 @@
     const mults: Record<string, number> = { daily: 30, weekly: 4.33, biweekly: 2.17, monthly: 1, quarterly: 1/3, yearly: 1/12 };
     return s + b.amount * (mults[b.frequency] ?? 1);
   }, 0));
+
+  let sortedActive = $derived([...activeBills].sort((a, b) => a.nextDueDate.localeCompare(b.nextDueDate)));
+  let nextBill = $derived(sortedActive[0]);
+  let fmtM = $derived.by(() => { $autoConvert; $activeTargetCurrency; return (n: number, c?: string) => formatCurrency(n, c || $settingsStore?.currency); });
+  function mon(d: string) { return new Date(d + 'T00:00:00').toLocaleDateString(undefined, { month: 'short' }); }
+  function day(d: string) { return new Date(d + 'T00:00:00').getDate(); }
 </script>
 
-
+{#snippet billRow(bill: RecurringBill, i: number)}
+  <li class="bill-row" class:inactive={!bill.isActive} style="animation-delay:{i * 35}ms">
+    <span class="cal">
+      <span class="cal-mon">{mon(bill.nextDueDate)}</span>
+      <span class="cal-day">{day(bill.nextDueDate)}</span>
+    </span>
+    <span class="bill-main min-w-0">
+      <span class="bill-name truncate">{bill.name}</span>
+      <span class="bill-sub">
+        {#if bill.categoryName}<span class="swatch" style="background:{bill.categoryColor ?? 'var(--color-border-strong)'}"></span>{bill.categoryName} · {/if}{frequencyLabels[bill.frequency]}
+      </span>
+    </span>
+    <span class="bill-status">
+      {#if bill.isActive}
+        <span class="status {dueDateClass(bill.nextDueDate)}">{dueDateLabel(bill.nextDueDate)}</span>
+      {:else}
+        <span class="status paused">Paused</span>
+      {/if}
+    </span>
+    <span class="bill-amt">{fmtM(bill.amount, bill.currency)}</span>
+    <span class="bill-acts">
+      {#if bill.isActive}
+        <button class="btn btn-secondary btn-sm pay-btn" onclick={() => markPaid(bill.id)} disabled={markingPaid === bill.id} aria-busy={markingPaid === bill.id}>
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><polyline points="20 6 9 17 4 12"/></svg>
+          Mark paid
+        </button>
+      {/if}
+      <button class="icon-act" onclick={() => openEdit(bill)} title="Edit" aria-label="Edit bill">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+      </button>
+      <button class="icon-act danger" onclick={() => { deletingId = bill.id; showDeleteModal = true; }} title="Delete" aria-label="Delete bill">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6" /><path d="M19 6l-1 14H6L5 6" /></svg>
+      </button>
+    </span>
+  </li>
+{/snippet}
 
 <div class="page">
-  <div class="page-header">
+  <header class="page-header">
     <div class="page-title">
-      <h1>Recurring Bills</h1>
-      <p>{activeBills.length} active bills • {$autoConvert && $activeTargetCurrency ? formatCurrency(monthlyTotal, $settingsStore?.currency) : formatCurrency(monthlyTotal, $settingsStore?.currency)}/month estimated</p>
+      <h1>Bills</h1>
+      <p>Subscriptions, rent and everything else that repeats.</p>
     </div>
     <div class="page-actions">
       <button class="btn btn-primary" onclick={openAdd}>
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
-        Add Bill
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
+        Add bill
       </button>
     </div>
-  </div>
+  </header>
 
   {#if loading}
-    <div class="flex items-center justify-center" style="padding:64px;">
-      <LoadingSpinner size={32} />
-    </div>
+    <div class="flex items-center justify-center" style="padding:64px;"><LoadingSpinner size={28} /></div>
   {:else if bills.length === 0}
-    <div class="card empty-state">
-      <svg class="empty-state-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" /></svg>
-      <div style="font-weight:500;">No recurring bills yet</div>
-      <p>Track subscriptions, rent, and other regular expenses.</p>
+    <div class="empty-state">
+      <div style="font-weight:600;color:var(--color-text-primary);font-size:1.071rem;">No recurring bills yet</div>
+      <p>Track subscriptions, rent and other regular expenses, and mark them paid in one click.</p>
       <button class="btn btn-primary" onclick={openAdd}>Add your first bill</button>
     </div>
   {:else}
-    <div class="grid-auto stagger">
-      {#each [...activeBills, ...inactiveBills] as bill}
-        <div class="bill-card" class:inactive={!bill.isActive}>
-          <div class="bill-card-header">
-            <div style="display:flex;align-items:center;gap:8px;">
-              {#if bill.categoryColor}
-                <div class="color-dot" style="background:{bill.categoryColor};width:10px;height:10px;"></div>
-              {/if}
-              <div class="truncate" style="font-size:0.929rem;font-weight:600;">{bill.name}</div>
-            </div>
-            <div class="bill-actions">
-              <button class="btn btn-ghost btn-icon-sm" onclick={() => openEdit(bill)} title="Edit">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" /><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" /></svg>
-              </button>
-              <button class="btn btn-ghost btn-icon-sm" style="color:var(--color-expense);" onclick={() => { deletingId = bill.id; showDeleteModal = true; }} title="Delete">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6" /><path d="M19 6l-1 14H6L5 6" /><path d="M10 11v6" /><path d="M14 11v6" /><path d="M9 6V4h6v2" /></svg>
-              </button>
-            </div>
-          </div>
-
-          <div class="bill-amount amount-expense">{$autoConvert && $activeTargetCurrency ? formatCurrency(bill.amount, bill.currency || $settingsStore?.currency) : formatCurrency(bill.amount, bill.currency || $settingsStore?.currency)}</div>
-
-          <div class="bill-meta">
-            <span class="badge badge-default">{frequencyLabels[bill.frequency]}</span>
-            {#if bill.categoryName}
-              <span class="badge badge-default">{bill.categoryName}</span>
-            {/if}
-          </div>
-
-          {#if bill.isActive}
-            <div class="due-date {dueDateClass(bill.nextDueDate)}">
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2" /><line x1="16" y1="2" x2="16" y2="6" /><line x1="8" y1="2" x2="8" y2="6" /><line x1="3" y1="10" x2="21" y2="10" /></svg>
-              {dueDateLabel(bill.nextDueDate)} &mdash; {bill.nextDueDate}
-            </div>
-
-            <button
-              class="btn btn-secondary w-full btn-sm"
-              onclick={() => markPaid(bill.id)}
-              disabled={markingPaid === bill.id}
-            >
-              {#if markingPaid === bill.id}<LoadingSpinner size={12} />{/if}
-              Mark as Paid
-            </button>
-          {:else}
-            <span class="badge badge-default" style="align-self:flex-start;">Inactive</span>
-          {/if}
+    <section class="hero-card summary">
+      <div class="sum-main">
+        <div class="section-title">Monthly commitment</div>
+        <div class="sum-figure">{fmtM(monthlyTotal)}</div>
+        <div class="sum-sub">≈ {fmtM(monthlyTotal * 12)} per year</div>
+      </div>
+      <dl class="sum-facts">
+        <div><dt>Active</dt><dd>{activeBills.length}</dd></div>
+        <div><dt>Paused</dt><dd>{inactiveBills.length}</dd></div>
+        <div>
+          <dt>Next up</dt>
+          <dd class="next">{#if nextBill}<span class="truncate">{nextBill.name}</span><small>{dueDateLabel(nextBill.nextDueDate)}</small>{:else}—{/if}</dd>
         </div>
-      {/each}
-    </div>
+      </dl>
+    </section>
+
+    <section class="panel">
+      <div class="list-head">
+        <h2>Upcoming</h2>
+        <span class="muted">Sorted by due date</span>
+      </div>
+      <ul class="bill-list">
+        {#each sortedActive as bill, i (bill.id)}
+          {@render billRow(bill, i)}
+        {/each}
+      </ul>
+    </section>
+
+    {#if inactiveBills.length > 0}
+      <section class="panel">
+        <div class="list-head"><h2>Paused</h2></div>
+        <ul class="bill-list">
+          {#each inactiveBills as bill, i (bill.id)}
+            {@render billRow(bill, i)}
+          {/each}
+        </ul>
+      </section>
+    {/if}
   {/if}
 </div>
 
@@ -208,32 +235,92 @@
 </Modal>
 
 <style>
-  .bill-card {
-    background: var(--color-bg-card);
-    border: 1px solid var(--color-border);
-    border-radius: var(--radius-lg);
-    padding: 16px;
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-    transition: border-color var(--transition), transform var(--transition);
-  }
-  .bill-card:hover { border-color: var(--color-border-strong); transform: translateY(-1px); }
-  .bill-card.inactive { opacity: 0.6; }
-  .bill-card-header { display: flex; align-items: center; justify-content: space-between; }
-  .bill-actions { display: flex; gap: 4px; }
-  .bill-amount { font-size: 1.429rem; font-weight: 700; letter-spacing: -0.02em; }
-  .bill-meta { display: flex; gap: 6px; flex-wrap: wrap; }
-  .due-date {
-    display: flex;
+  .summary::after { width: 170px; height: 170px; right: -50px; bottom: -110px; }
+  .summary::before { right: -110px; top: -140px; }
+  .summary { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 40px; align-items: end; }
+  .summary .section-title { color: inherit; opacity: 0.72; font-size: 0.929rem; }
+  .sum-figure { font-size: clamp(2.6rem, 5vw, 3.6rem); font-weight: 800; letter-spacing: -0.045em; line-height: 1.05; margin-top: 4px; }
+  .sum-sub { margin-top: 8px; font-size: 0.929rem; opacity: 0.72; font-weight: 600; }
+  .sum-facts { display: grid; grid-template-columns: 1fr 1fr 2fr; gap: 16px; position: relative; }
+  .sum-facts > div { background: rgba(255, 255, 255, 0.1); border-radius: 18px; padding: 14px 16px; min-width: 0; }
+  .sum-facts dt { font-size: 0.857rem; opacity: 0.72; font-weight: 600; margin-bottom: 4px; }
+  .sum-facts dd { font-size: 1.429rem; font-weight: 800; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+  .sum-facts dd.next { display: flex; flex-direction: column; font-size: 1.071rem; }
+  .sum-facts dd.next small { font-size: 0.821rem; color: #FFC2AF; font-weight: 700; margin-top: 2px; }
+
+  .list-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 8px; }
+  .list-head h2 { font-size: 1.286rem; font-weight: 800; letter-spacing: -0.025em; }
+  .muted { font-size: 0.857rem; color: var(--color-text-muted); font-weight: 600; }
+
+  .bill-list { list-style: none; isolation: isolate; }
+  .bill-row {
+    position: relative;
+    display: grid;
+    grid-template-columns: 48px minmax(0, 1fr) 140px 130px auto;
     align-items: center;
-    gap: 6px;
-    font-size: 0.786rem;
-    font-weight: 500;
-    padding: 6px 10px;
-    border-radius: var(--radius-sm);
+    gap: 18px;
+    padding: 12px 0;
+    animation: fadeIn 0.32s var(--ease-out) both;
   }
-  .due-date.ok { background: var(--color-income-subtle); color: var(--color-income); }
-  .due-date.soon { background: var(--color-warning-subtle); color: var(--color-warning); }
-  .due-date.overdue { background: var(--color-expense-subtle); color: var(--color-expense); }
+  .bill-row::before {
+    content: ''; position: absolute; inset: 0 -12px; border-radius: 18px;
+    background: var(--color-bg-hover); opacity: 0; transition: opacity 0.15s ease; z-index: -1;
+  }
+  .bill-row:hover::before { opacity: 1; }
+  .bill-row.inactive { color: var(--color-text-muted); }
+  .bill-row.inactive .bill-name, .bill-row.inactive .bill-amt { color: var(--color-text-muted); }
+
+  .cal {
+    width: 48px; height: 52px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    border-radius: 16px;
+    line-height: 1;
+    background: var(--color-bg-elevated);
+    transition: transform 0.25s var(--ease-spring), border-color var(--transition);
+  }
+  .bill-row:hover .cal { transform: rotate(-4deg) scale(1.05); }
+  .cal-mon { font-size: 0.643rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--color-expense); }
+  .cal-day { font-size: 1.214rem; font-weight: 600; margin-top: 3px; font-variant-numeric: tabular-nums; }
+
+  .bill-main { display: flex; flex-direction: column; gap: 2px; }
+  .bill-name { font-weight: 800; font-size: 1rem; }
+  .bill-sub { display: flex; align-items: center; gap: 6px; font-size: 0.821rem; color: var(--color-text-muted); }
+  .swatch { width: 8px; height: 8px; border-radius: 2px; }
+
+  .status { display: inline-flex; align-items: center; gap: 6px; font-size: 0.821rem; font-weight: 700; padding: 4px 10px; border-radius: 999px; background: var(--color-bg-elevated); }
+  .status.soon { background: var(--color-coral-subtle); }
+  .status.overdue { background: var(--color-expense-subtle); }
+  .status::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+  .status.ok { color: var(--color-text-secondary); }
+  .status.ok::before { background: var(--color-income); }
+  .status.soon { color: var(--color-warning); }
+  .status.soon::before { animation: pulse 1.6s ease-in-out infinite; }
+  .status.overdue { color: var(--color-expense); }
+  .status.paused { color: var(--color-text-muted); }
+
+  .bill-amt { text-align: right; font-size: 1rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+  .bill-acts { display: flex; align-items: center; justify-content: flex-end; gap: 2px; min-width: 190px; }
+  .pay-btn { margin-right: 6px; }
+  .pay-btn svg { color: var(--color-income); }
+  .icon-act {
+    width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center;
+    border-radius: 50%; color: var(--color-text-muted); opacity: 0;
+    transition: opacity 0.15s ease, background-color var(--transition-fast), color var(--transition-fast);
+  }
+  .bill-row:hover .icon-act, .bill-row:focus-within .icon-act { opacity: 1; }
+  .icon-act:hover { background: var(--color-bg-active); color: var(--color-text-primary); }
+  .icon-act.danger:hover { background: var(--color-expense-subtle); color: var(--color-expense); }
+
+  @media (max-width: 900px) {
+    .summary { grid-template-columns: 1fr; gap: 24px; }
+    .bill-row { grid-template-columns: 44px minmax(0, 1fr) auto; row-gap: 8px; }
+    .bill-status { grid-column: 2; grid-row: 2; }
+    .bill-amt { grid-column: 3; grid-row: 1; }
+    .bill-acts { grid-column: 2 / -1; grid-row: 3; justify-content: flex-start; min-width: 0; }
+    .icon-act { opacity: 1; }
+  }
+  @media (max-width: 768px) {
+    .sum-facts { grid-template-columns: 1fr 1fr; gap: 10px; }
+    .sum-facts > div:last-child { grid-column: 1 / -1; }
+  }
 </style>

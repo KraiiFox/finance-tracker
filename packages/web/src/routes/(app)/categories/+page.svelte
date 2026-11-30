@@ -17,8 +17,8 @@
   let saving = $state(false);
 
   const PRESET_COLORS = [
-    '#6366F1','#10B981','#F59E0B','#EF4444','#0EA5E9','#8B5CF6',
-    '#EC4899','#14B8A6','#F97316','#84CC16','#22D3EE','#A855F7',
+    '#0F6B50', '#15803D', '#4D7C0F', '#A16207', '#C2410C', '#B91C1C', '#9D174D',
+    '#7C5C9E', '#3A64A8', '#0369A1', '#0F766E', '#475569', '#78716C', '#854D0E',
   ];
 
   const ICONS = [
@@ -31,7 +31,7 @@
   let form = $state({
     name: '',
     icon: 'circle',
-    color: '#6366F1',
+    color: '#0F6B50',
     type: 'expense' as 'expense' | 'income' | 'both',
   });
 
@@ -79,48 +79,49 @@
   <div class="page-header">
     <div class="page-title">
       <h1>Categories</h1>
-      <p>Organize your transactions with categories</p>
+      <p>The labels every transaction, budget and report is organised by.</p>
     </div>
     <div class="page-actions">
       <button class="btn btn-primary" onclick={openAdd}>
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
-        New Category
+        New category
       </button>
     </div>
   </div>
 
   {#if loading}
-    <div class="flex items-center justify-center" style="padding:64px;"><LoadingSpinner size={32} /></div>
+    <div class="flex items-center justify-center" style="padding:64px;"><LoadingSpinner size={28} /></div>
   {:else}
-    {#each [{ label: 'Expense', items: expenseCategories, badge: 'badge-expense' }, { label: 'Income', items: incomeCategories, badge: 'badge-income' }, { label: 'Both', items: bothCategories, badge: 'badge-default' }] as group}
-      {#if group.items.length > 0}
-        <div>
-          <div class="group-header">
+    <div class="cat-columns">
+      {#each [{ label: 'Spending', items: expenseCategories, tone: 'expense' }, { label: 'Income', items: incomeCategories, tone: 'income' }, { label: 'Either way', items: bothCategories, tone: 'both' }] as group}
+        <section class="cat-col panel">
+          <div class="col-head">
             <h2>{group.label}</h2>
-            <span class="badge {group.badge}">{group.items.length}</span>
+            <span class="count">{group.items.length}</span>
           </div>
-          <div class="grid-auto stagger" style="margin-top:12px;">
-            {#each group.items as cat}
-              <div class="cat-card">
-                <CategoryIcon icon={cat.icon} color={cat.color} size={38} />
-                <div class="cat-info">
-                  <div style="font-weight:600;font-size:0.929rem;">{cat.name}</div>
-                  <div class="text-muted text-xs">{cat.type}</div>
-                </div>
-                <div class="cat-actions">
-                  <button class="btn btn-ghost btn-icon-sm" onclick={() => openEdit(cat)} title="Edit category" aria-label="Edit category">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" /><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" /></svg>
-                  </button>
-                  <button class="btn btn-ghost btn-icon-sm" style="color:var(--color-expense);" onclick={() => { deletingId = cat.id; showDeleteModal = true; }} title="Delete category" aria-label="Delete category">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6" /><path d="M19 6l-1 14H6L5 6" /><path d="M10 11v6" /><path d="M14 11v6" /><path d="M9 6V4h6v2" /></svg>
-                  </button>
-                </div>
-              </div>
-            {/each}
-          </div>
-        </div>
-      {/if}
-    {/each}
+          {#if group.items.length === 0}
+            <p class="none">None yet.</p>
+          {:else}
+            <ul class="cat-list">
+              {#each group.items as cat, i (cat.id)}
+                <li class="cat-row" style="animation-delay:{i * 28}ms">
+                  <CategoryIcon icon={cat.icon} color={cat.color} size={38} />
+                  <span class="cat-name truncate">{cat.name}</span>
+                  <span class="cat-acts">
+                    <button class="icon-act" onclick={() => openEdit(cat)} title="Edit category" aria-label="Edit category">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+                    </button>
+                    <button class="icon-act danger" onclick={() => { deletingId = cat.id; showDeleteModal = true; }} title="Delete category" aria-label="Delete category">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6" /><path d="M19 6l-1 14H6L5 6" /></svg>
+                    </button>
+                  </span>
+                </li>
+              {/each}
+            </ul>
+          {/if}
+        </section>
+      {/each}
+    </div>
   {/if}
 </div>
 
@@ -141,39 +142,30 @@
 </Modal>
 
 <style>
-  .group-header { display: flex; align-items: center; gap: 10px; }
-  .cat-card {
-    background: var(--color-bg-card);
-    border: 1px solid var(--color-border);
-    border-radius: var(--radius-lg);
-    padding: 14px 16px;
+  .cat-columns { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; align-items: start; }
+  .col-head { display: flex; align-items: center; justify-content: space-between; padding-bottom: 8px; }
+  .col-head h2 { font-weight: 800; font-size: 1.286rem; letter-spacing: -0.025em; }
+  .count { font-size: 0.821rem; font-weight: 800; color: var(--color-text-secondary); background: var(--color-bg-elevated); padding: 3px 10px; border-radius: 999px; font-variant-numeric: tabular-nums; }
+  .none { padding: 16px 0; font-size: 0.893rem; color: var(--color-text-muted); }
+  .cat-list { list-style: none; isolation: isolate; }
+  .cat-row {
+    position: relative;
     display: flex;
     align-items: center;
     gap: 12px;
-    transition: border-color var(--transition);
+    padding: 8px 0;
+    animation: fadeIn 0.3s var(--ease-out) both;
   }
-  .cat-card:hover { border-color: var(--color-border-strong); }
-  .cat-icon {
-    width: 36px;
-    height: 36px;
-    border-radius: var(--radius);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-  }
-  .cat-info { flex: 1; min-width: 0; }
-  .cat-actions { display: flex; gap: 2px; }
-  .color-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; }
-  .color-swatch {
-    width: 32px;
-    height: 32px;
-    border-radius: 50%;
-    cursor: pointer;
-    border: 2px solid transparent;
-    transition: transform var(--transition), border-color var(--transition);
-  }
-  .color-swatch:hover { transform: scale(1.15); }
-  .color-swatch.selected { border-color: white; transform: scale(1.15); }
-  .cat-preview { display: flex; align-items: center; gap: 10px; padding: 12px; background: var(--color-bg-elevated); border-radius: var(--radius); }
+  .cat-row::before { content: ''; position: absolute; inset: 0 -10px; border-radius: 16px; background: var(--color-bg-hover); opacity: 0; transition: opacity 0.15s ease; z-index: -1; }
+  .cat-row:hover::before { opacity: 1; }
+  .cat-row :global(> :first-child) { transition: transform 0.25s var(--ease-spring); }
+  .cat-row:hover :global(> :first-child) { transform: scale(1.08) rotate(-4deg); }
+  .cat-name { flex: 1; font-size: 0.964rem; font-weight: 700; }
+  .cat-acts { display: flex; gap: 2px; }
+  .icon-act { width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; color: var(--color-text-muted); opacity: 0; transition: opacity 0.15s ease, background-color var(--transition-fast), color var(--transition-fast); }
+  .cat-row:hover .icon-act, .cat-row:focus-within .icon-act { opacity: 1; }
+  .icon-act:hover { background: var(--color-bg-active); color: var(--color-text-primary); }
+  .icon-act.danger:hover { background: var(--color-expense-subtle); color: var(--color-expense); }
+  @media (max-width: 1000px) { .cat-columns { grid-template-columns: 1fr 1fr; } }
+  @media (max-width: 680px) { .cat-columns { grid-template-columns: 1fr; gap: 32px; } .icon-act { opacity: 1; } }
 </style>

@@ -3,7 +3,7 @@
 
   let {
     icon = 'circle',
-    color = '#6366F1',
+    color = '#0F6B50',
     size = 36,
   } = $props<{ icon?: string; color?: string; size?: number }>();
 
@@ -16,9 +16,9 @@
     width: {size}px;
     height: {size}px;
     border-radius: {Math.round(size * 0.28)}px;
-    background: {color}22;
+    background: color-mix(in srgb, {color} 13%, transparent);
     color: {color};
-    border: 1px solid {color}40;
+    border: 1px solid color-mix(in srgb, {color} 25%, transparent);
     font-size: {Math.round(size * 0.52)}px;
   "
 >

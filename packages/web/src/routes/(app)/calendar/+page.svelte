@@ -292,12 +292,12 @@
 
 
 
-<div class="calendar-page">
+<div class="page calendar-page">
   <!-- Header -->
-  <div class="cal-header">
-    <div class="cal-title-group">
-      <h1>Financial Calendar</h1>
-      <p class="text-muted">Track recurring bills, daily expenses, and incoming payments</p>
+  <div class="page-header cal-header">
+    <div class="page-title">
+      <span class="eyebrow">Calendar</span>
+      <h1>{monthNames[currentMonth]} <span class="yr">{currentYear}</span></h1>
     </div>
 
     <!-- Month Navigation Controls -->
@@ -307,9 +307,9 @@
         <button class="btn btn-ghost btn-icon-sm" onclick={prevMonth} aria-label="Previous Month">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 18 9 12 15 6"/></svg>
         </button>
-        <div class="cal-month-label">
-          {monthNames[currentMonth]} {currentYear}
-        </div>
+        {#key `${currentMonth}-${currentYear}`}
+          <div class="cal-month-label">{monthNames[currentMonth].slice(0, 3)} {currentYear}</div>
+        {/key}
         <button class="btn btn-ghost btn-icon-sm" onclick={nextMonth} aria-label="Next Month">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
         </button>
@@ -318,30 +318,30 @@
   </div>
 
   <!-- Month Overview Stats Bar -->
-  <div class="cal-stats-grid">
-    <div class="stat-card compact">
+  <div class="kpi-strip cal-stats-grid">
+    <div class="stat-card">
       <div class="stat-label">Income logged</div>
       <div class="stat-value text-success">{formatCurrency(monthStats.income)}</div>
     </div>
-    <div class="stat-card compact">
+    <div class="stat-card">
       <div class="stat-label">Expenses logged</div>
       <div class="stat-value text-danger">{formatCurrency(monthStats.expense)}</div>
     </div>
-    <div class="stat-card compact">
+    <div class="stat-card">
       <div class="stat-label">Net cash flow</div>
       <div class="stat-value" class:text-success={monthStats.net >= 0} class:text-danger={monthStats.net < 0}>
         {formatCurrency(monthStats.net)}
       </div>
     </div>
-    <div class="stat-card compact">
+    <div class="stat-card">
       <div class="stat-label">Bills due this month</div>
-      <div class="stat-value text-accent">{monthStats.billsCount} bills ({formatCurrency(monthStats.billsTotal)})</div>
+      <div class="stat-value">{formatCurrency(monthStats.billsTotal)} <small class="bills-n">· {monthStats.billsCount} bills</small></div>
     </div>
   </div>
 
   <!-- Filter Pills -->
   <div class="cal-filter-bar">
-    <span class="filter-label">Show:</span>
+    <span class="filter-label">Show</span>
     <button class="pill-btn" class:active={activeFilter === 'all'} onclick={() => activeFilter = 'all'}>All Items</button>
     <button class="pill-btn" class:active={activeFilter === 'bills'} onclick={() => activeFilter = 'bills'}>
       <span class="dot dot-bill"></span> Bills Only
@@ -543,307 +543,153 @@
 />
 
 <style>
-  .calendar-page {
-    padding: 24px;
-    display: flex;
-    flex-direction: column;
-    gap: 20px;
-    max-width: 1400px;
-    margin: 0 auto;
-    width: 100%;
-  }
-
-  .cal-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 16px;
-  }
-
-  .cal-title-group h1 {
-    font-size: 1.5rem;
-    font-weight: 700;
-    margin: 0 0 4px 0;
-  }
-
-  .cal-title-group p {
-    margin: 0;
-    font-size: 0.875rem;
-  }
-
-  .cal-nav-controls {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-  }
-
+  .calendar-page { gap: 32px; }
+  .cal-header { align-items: flex-end; }
+  .yr { color: var(--color-text-muted); font-weight: 700; }
+  .cal-nav-controls { display: flex; align-items: center; gap: 10px; }
   .cal-month-switcher {
     display: flex;
     align-items: center;
-    justify-content: center;
-    background: var(--color-bg-elevated);
-    border: 1px solid var(--color-border);
-    border-radius: var(--radius-lg);
-    padding: 3px 6px;
+    background: var(--color-bg-card);
+    border-radius: 999px;
+    padding: 4px;
+    box-shadow: var(--shadow-xs);
   }
-
   .cal-month-label {
-    font-size: 1.05rem;
-    font-weight: 600;
-    padding: 0 14px;
-    color: #F0F0F8;
-    min-width: 150px;
+    font-size: 0.893rem;
+    font-weight: 500;
+    padding: 0 10px;
+    min-width: 92px;
     text-align: center;
     white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+    animation: fadeIn 0.25s var(--ease-out) both;
   }
+  
+  .stat-label { font-size: 0.821rem; color: var(--color-text-muted); font-weight: 500; }
+  .stat-value { font-size: 1.5rem; font-weight: 800; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .bills-n { font-size: 0.6em; color: var(--color-text-muted); font-weight: 400; letter-spacing: 0; }
+  .text-success { color: var(--color-income); }
+  .text-danger { color: var(--color-text-primary); }
 
-  .cal-stats-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-    gap: 12px;
-  }
-
-  .stat-card.compact {
-    background: var(--color-bg-elevated);
-    border: 1px solid var(--color-border);
-    border-radius: var(--radius-lg);
-    padding: 14px 16px;
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-  }
-
-  .stat-label {
-    font-size: 0.786rem;
-    color: var(--color-text-muted);
-    font-weight: 500;
-  }
-
-  .stat-value {
-    font-size: 1.15rem;
-    font-weight: 700;
-  }
-
-  .cal-filter-bar {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
-  }
-
-  .filter-label {
-    font-size: 0.812rem;
-    color: var(--color-text-muted);
-    font-weight: 500;
-    margin-right: 4px;
-  }
-
+  .cal-filter-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .filter-label { font-size: 0.821rem; color: var(--color-text-muted); margin-right: 6px; }
   .pill-btn {
     display: flex;
     align-items: center;
     gap: 6px;
-    padding: 6px 14px;
-    border-radius: 20px;
-    font-size: 0.812rem;
-    font-weight: 500;
-    background: rgba(255, 255, 255, 0.04);
-    border: 1px solid var(--color-border);
+    height: 36px;
+    padding: 0 16px;
+    border-radius: 999px;
+    font-size: 0.857rem;
+    font-weight: 700;
+    background: var(--color-bg-card);
+    border: 1px solid transparent;
+    box-shadow: var(--shadow-xs);
     color: var(--color-text-secondary);
-    cursor: pointer;
-    transition: all 0.15s ease;
+    transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease, transform 90ms ease;
   }
+  .pill-btn:hover { border-color: var(--color-border-strong); color: var(--color-text-primary); }
+  .pill-btn:active { transform: scale(0.96); }
+  .pill-btn.active { background: var(--color-primary); border-color: var(--color-primary); color: var(--color-on-primary); }
+  .dot { width: 6px; height: 6px; border-radius: 50%; }
+  .dot-bill { background: var(--color-warning); }
+  .dot-income { background: var(--color-income); }
+  .dot-expense { background: var(--color-expense); }
 
-  .pill-btn:hover {
-    background: rgba(255, 255, 255, 0.08);
-    color: var(--color-text);
-  }
-
-  .pill-btn.active {
-    background: rgba(99, 102, 241, 0.18);
-    border-color: rgba(99, 102, 241, 0.4);
-    color: #818CF8;
-  }
-
-  .dot {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-  }
-
-  .dot-bill { background: #F59E0B; }
-  .dot-income { background: #10B981; }
-  .dot-expense { background: #EF4444; }
-
-  .loading-container {
-    padding: 80px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
+  .loading-container { padding: 80px; display: flex; align-items: center; justify-content: center; }
 
   .cal-grid-container {
-    background: var(--color-bg-elevated);
-    border: 1px solid var(--color-border);
-    border-radius: var(--radius-xl);
+    background: var(--color-bg-card);
+    border-radius: var(--radius-panel);
+    box-shadow: var(--shadow-xs);
+    padding: 8px;
     overflow: hidden;
-    box-shadow: 0 10px 30px rgba(0,0,0,0.2);
     touch-action: pan-y;
   }
+  .cal-grid-container.slide-left { animation: calInLeft 320ms var(--ease-out) both; }
+  .cal-grid-container.slide-right { animation: calInRight 320ms var(--ease-out) both; }
+  @keyframes calInLeft { from { opacity: 0.3; transform: translateX(-18px); } to { opacity: 1; transform: none; } }
+  @keyframes calInRight { from { opacity: 0.3; transform: translateX(18px); } to { opacity: 1; transform: none; } }
 
-  .cal-grid-container.slide-left { animation: calInLeft 300ms var(--ease-ios) both; }
-  .cal-grid-container.slide-right { animation: calInRight 300ms var(--ease-ios) both; }
-
-  @keyframes calInLeft {
-    from { opacity: 0.35; transform: translateX(-26px); }
-    to { opacity: 1; transform: none; }
-  }
-
-  @keyframes calInRight {
-    from { opacity: 0.35; transform: translateX(26px); }
-    to { opacity: 1; transform: none; }
-  }
-
-  .cal-weekdays {
-    display: grid;
-    grid-template-columns: repeat(7, 1fr);
-    background: rgba(255, 255, 255, 0.02);
-    border-bottom: 1px solid var(--color-border);
-  }
-
+  .cal-weekdays { display: grid; grid-template-columns: repeat(7, 1fr); }
   .cal-weekday {
-    padding: 12px 8px;
-    text-align: center;
-    font-size: 0.786rem;
-    font-weight: 600;
+    padding: 10px 10px;
+    font-size: 0.75rem;
+    font-weight: 800;
     color: var(--color-text-muted);
     text-transform: uppercase;
-    letter-spacing: 0.5px;
+    letter-spacing: 0.06em;
   }
+  .wd-short { display: none; }
 
-  .wd-short {
-    display: none;
-  }
-
-  .cal-days-grid {
-    display: grid;
-    grid-template-columns: repeat(7, 1fr);
-    grid-auto-rows: minmax(110px, auto);
-  }
-
+  .cal-days-grid { display: grid; grid-template-columns: repeat(7, 1fr); grid-auto-rows: minmax(118px, auto); }
   .cal-day-cell {
-    border-right: 1px solid rgba(255, 255, 255, 0.04);
-    border-bottom: 1px solid rgba(255, 255, 255, 0.04);
-    padding: 8px;
+    border: 0;
+    border-radius: 16px;
+    margin: 2px;
+    padding: 8px 10px;
     display: flex;
     flex-direction: column;
     gap: 6px;
     cursor: pointer;
-    transition: background 0.15s ease;
-    min-height: 110px;
+    transition: background-color 0.15s ease;
+    min-height: 118px;
+    min-width: 0;
   }
-
-  .cal-day-cell:nth-child(7n) {
-    border-right: none;
-  }
-
-  .cal-day-cell:hover {
-    background: rgba(255, 255, 255, 0.03);
-  }
-
-  .cal-day-cell.other-month {
-    opacity: 0.35;
-    background: rgba(0, 0, 0, 0.15);
-  }
-
-  .cal-day-cell.is-today {
-    background: rgba(99, 102, 241, 0.06);
-  }
-
-  .cal-day-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-  }
-
+  
+  .cal-day-cell:hover { background: var(--color-bg-hover); }
+  .cal-day-cell.other-month { background: transparent; }
+  .cal-day-cell.other-month .cal-day-number { color: var(--color-text-muted); opacity: 0.6; }
+  .cal-day-cell.other-month .cal-day-content { opacity: 0.5; }
+  .cal-day-header { display: flex; align-items: center; justify-content: space-between; }
   .cal-day-number {
-    font-size: 0.875rem;
-    font-weight: 600;
-    color: var(--color-text-secondary);
-    width: 24px;
-    height: 24px;
+    font-size: 0.893rem;
+    font-weight: 500;
+    color: var(--color-text-primary);
+    min-width: 26px;
+    height: 26px;
     display: flex;
     align-items: center;
     justify-content: center;
     border-radius: 50%;
+    font-variant-numeric: tabular-nums;
+    transition: transform 0.2s var(--ease-spring);
   }
-
-  .cal-day-number.today-num {
-    background: #6366F1;
-    color: #FFF;
-  }
-
+  .cal-day-cell:hover .cal-day-number { transform: scale(1.08); }
+  .cal-day-number.today-num { background: var(--color-coral); color: var(--color-on-coral); font-weight: 800; }
   .cal-quick-add-btn {
-    background: transparent;
-    border: none;
+    width: 22px; height: 22px;
+    border-radius: 6px;
     color: var(--color-text-muted);
-    font-size: 14px;
-    font-weight: 600;
-    cursor: pointer;
+    font-size: 15px;
+    line-height: 1;
     opacity: 0;
-    transition: opacity 0.15s ease;
-    padding: 0 4px;
+    transform: scale(0.8);
+    transition: opacity 0.15s ease, transform 0.2s var(--ease-spring), background-color 0.15s ease;
   }
-
-  .cal-day-cell:hover .cal-quick-add-btn {
-    opacity: 1;
-  }
-
-  .cal-day-content {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    overflow: hidden;
-  }
-
+  .cal-day-cell:hover .cal-quick-add-btn { opacity: 1; transform: none; }
+  .cal-quick-add-btn:hover { background: var(--color-bg-active); color: var(--color-text-primary); }
+  .cal-day-content { display: flex; flex-direction: column; gap: 3px; overflow: hidden; }
   .cal-event-chip {
     display: flex;
     align-items: center;
-    gap: 4px;
-    padding: 3px 6px;
-    border-radius: 6px;
-    font-size: 0.72rem;
-    font-weight: 500;
+    gap: 6px;
+    padding: 3px 8px;
+    border-radius: 999px;
+    font-size: 0.75rem;
+    font-weight: 700;
     white-space: nowrap;
     overflow: hidden;
+    border: 0;
+    color: var(--color-text-primary);
+    animation: fadeIn 0.3s var(--ease-out) both;
   }
-
-  .bill-chip {
-    background: rgba(245, 158, 11, 0.15);
-    border: 1px solid rgba(245, 158, 11, 0.3);
-    color: #FBBF24;
-  }
-
-  .income-chip {
-    background: rgba(16, 185, 129, 0.12);
-    border: 1px solid rgba(16, 185, 129, 0.25);
-    color: #34D399;
-  }
-
-  .expense-chip {
-    background: rgba(239, 68, 68, 0.12);
-    border: 1px solid rgba(239, 68, 68, 0.25);
-    color: #F87171;
-  }
-
-  .chip-name {
-    flex: 1;
-    min-width: 0;
-  }
-
-  .chip-amount {
-    font-weight: 600;
-  }
+  .bill-chip { background: var(--color-warning-subtle); border-left-color: var(--color-warning); }
+  .income-chip { background: var(--color-income-subtle); border-left-color: var(--color-income); }
+  .expense-chip { background: var(--color-coral-subtle); }
+  .chip-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .chip-amount { font-weight: 500; font-variant-numeric: tabular-nums; color: var(--color-text-secondary); }
 
   /* Day Modal Styles */
   .day-modal-body {
@@ -856,10 +702,9 @@
   .day-modal-summary {
     display: flex;
     gap: 12px;
-    background: rgba(255, 255, 255, 0.02);
-    padding: 12px;
-    border-radius: var(--radius-lg);
-    border: 1px solid var(--color-border);
+    padding: 12px 0;
+    border-top: 1px solid var(--color-rule);
+    border-bottom: 1px solid var(--color-border);
   }
 
   .summary-mini {
@@ -886,17 +731,19 @@
   .day-items-list {
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 0;
+    border-top: 1px solid var(--color-border);
   }
 
   .day-item-card {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 10px 12px;
-    background: rgba(255, 255, 255, 0.03);
-    border: 1px solid var(--color-border);
-    border-radius: var(--radius-lg);
+    padding: 10px 6px;
+    margin: 0 -6px;
+    background: transparent;
+    border-bottom: 1px solid var(--color-border-subtle);
+    border-radius: 6px;
   }
 
   .item-left {
@@ -906,19 +753,19 @@
   }
 
   .item-icon-box {
-    width: 34px;
-    height: 34px;
-    border-radius: 10px;
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
     display: flex;
     align-items: center;
     justify-content: center;
-    background: rgba(255, 255, 255, 0.05);
+    background: color-mix(in srgb, var(--color-text-primary) 5%, transparent);
     font-weight: bold;
   }
 
-  .income-icon { background: rgba(16, 185, 129, 0.2); color: #10B981; }
-  .expense-icon { background: rgba(239, 68, 68, 0.2); color: #EF4444; }
-  .bill-icon { background: rgba(245, 158, 11, 0.2); color: #F59E0B; }
+  .income-icon { background: color-mix(in srgb, var(--color-income) 20%, transparent); color: var(--color-income); }
+  .expense-icon { background: color-mix(in srgb, var(--color-expense) 20%, transparent); color: var(--color-expense); }
+  .bill-icon { background: color-mix(in srgb, var(--color-warning) 20%, transparent); color: var(--color-warning); }
 
   .item-title {
     font-size: 0.875rem;
@@ -937,8 +784,9 @@
   }
 
   .item-amount {
-    font-weight: 600;
+    font-weight: 500;
     font-size: 0.938rem;
+    font-variant-numeric: tabular-nums;
   }
 
   .clickable-item {
@@ -946,24 +794,20 @@
     transition: background 0.15s ease, border-color 0.15s ease;
   }
 
-  .clickable-item:hover {
-    background: rgba(255, 255, 255, 0.07);
-    border-color: rgba(99, 102, 241, 0.4);
-  }
+  .clickable-item:hover { background: var(--color-bg-hover); }
 
   .empty-day-state {
     padding: 20px;
     text-align: center;
     color: var(--color-text-muted);
     font-size: 0.875rem;
-    background: rgba(255, 255, 255, 0.02);
-    border-radius: var(--radius-lg);
+    background: var(--color-bg-elevated);
+    border-radius: var(--radius);
   }
 
   @media (max-width: 768px) {
     .calendar-page {
-      padding: 12px;
-      gap: 14px;
+      gap: 20px;
     }
 
     .cal-title-group h1 {
@@ -1001,7 +845,8 @@
     /* Month stats: compact 2x2 grid */
     .cal-stats-grid {
       grid-template-columns: repeat(2, 1fr);
-      gap: 10px;
+      gap: 0;
+      margin-top: 0;
     }
 
     .stat-card.compact {
@@ -1116,15 +961,15 @@
     }
 
     .cal-event-chip.bill-chip {
-      background: #F59E0B;
+      background: var(--color-warning);
     }
 
     .cal-event-chip.income-chip {
-      background: #10B981;
+      background: var(--color-income);
     }
 
     .cal-event-chip.expense-chip {
-      background: #EF4444;
+      background: var(--color-expense);
     }
 
     /* Day modal refinements */

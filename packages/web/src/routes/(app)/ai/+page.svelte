@@ -436,7 +436,7 @@
     align-items: flex-start;
     padding: 14px 16px;
     background: var(--color-warning-subtle);
-    border: 1px solid rgba(245,158,11,0.2);
+    border: 1px solid color-mix(in srgb, var(--color-warning) 20%, transparent);
     border-radius: var(--radius-lg);
     color: var(--color-warning);
     margin-bottom: 16px;
@@ -524,7 +524,7 @@
 
   .message-bubble {
     padding: 10px 14px;
-    border-radius: 12px;
+    border-radius: var(--radius-lg);
     font-size: 0.9rem;
     line-height: 1.6;
   }
@@ -713,7 +713,7 @@
     .chat-input {
       font-size: 16px; /* Prevents auto-zoom on iOS Safari */
       padding: 10px 14px;
-      border-radius: 20px;
+      border-radius: var(--radius-xl);
     }
 
     .chat-send-btn {

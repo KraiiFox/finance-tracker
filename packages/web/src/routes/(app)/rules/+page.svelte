@@ -142,7 +142,7 @@
     <div class="card p-5">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;">
         <div style="display:flex;align-items:center;gap:10px;">
-          <div class="stat-icon" style="background:rgba(99,102,241,0.12);color:var(--color-accent);">
+          <div class="stat-icon" style="background:color-mix(in srgb, var(--color-accent) 12%, transparent);color:var(--color-accent);">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /><line x1="16" y1="13" x2="8" y2="13" /><line x1="16" y1="17" x2="8" y2="17" /></svg>
           </div>
           <div>
@@ -216,7 +216,7 @@
     <div class="card p-5">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;">
         <div style="display:flex;align-items:center;gap:10px;">
-          <div class="stat-icon" style="background:rgba(16,185,129,0.12);color:var(--color-income);">
+          <div class="stat-icon" style="background:color-mix(in srgb, var(--color-income) 12%, transparent);color:var(--color-income);">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" /></svg>
           </div>
           <div>
@@ -242,7 +242,7 @@
               {#each rules as rule}
                 <tr>
                   <td class="font-semibold text-sm">{rule.name}</td>
-                  <td><code style="background:rgba(99,102,241,0.15);padding:2px 8px;border-radius:4px;color:var(--color-accent);">"{rule.matchKeyword}"</code></td>
+                  <td><code style="background:color-mix(in srgb, var(--color-accent) 15%, transparent);padding:2px 8px;border-radius:4px;color:var(--color-accent);">"{rule.matchKeyword}"</code></td>
                   <td>{rule.categoryName ?? '—'}</td>
                   <td>
                     {#each rule.autoTags as tag}

@@ -93,13 +93,10 @@
 </script>
 
 <div class="page">
-  <div class="page-header">
-    <div>
-      <h1 class="page-title">
-        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="text-accent"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" /></svg>
-        Automations & Rules
-      </h1>
-      <p class="text-muted text-sm">Automatically assign categories and tags when new transactions match keyword patterns.</p>
+  <header class="page-header">
+    <div class="page-title">
+      <h1>Automations</h1>
+      <p>Rules that categorise and tag new transactions the moment they match.</p>
     </div>
     <div class="page-actions">
       {#if rules.length > 0}
@@ -107,91 +104,70 @@
           type="button"
           class="btn btn-secondary"
           disabled={applyingRetroactively}
+          aria-busy={applyingRetroactively}
           onclick={runRulesRetroactively}
           title="Evaluate rules retroactively on all existing past transactions"
         >
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21.5 2v6h-6"/><path d="M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/></svg>
-          {applyingRetroactively ? 'Applying Rules...' : 'Run Rules on Past Txns'}
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+          {applyingRetroactively ? 'Applying…' : 'Run on past transactions'}
         </button>
       {/if}
       <button type="button" class="btn btn-primary" onclick={() => (showModal = true)}>
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
-        Create Auto-Rule
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
+        New rule
       </button>
     </div>
-  </div>
+  </header>
 
   {#if loading}
     <div style="padding:60px;text-align:center;"><LoadingSpinner label="Loading automation rules..." /></div>
-  {:else}
-    <div class="card p-5">
-      {#if rules.length > 0}
-        <div class="table-wrapper">
-          <table class="table">
-            <thead>
-              <tr>
-                <th>Status</th>
-                <th>Rule Name</th>
-                <th>Keyword Match</th>
-                <th>Auto Category</th>
-                <th>Auto Tags</th>
-                <th style="width:80px;text-align:right;">Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {#each rules as rule}
-                <tr class:opacity-50={!rule.isActive}>
-                  <td>
-                    <button
-                      type="button"
-                      class="toggle-switch"
-                      class:active={rule.isActive}
-                      onclick={() => toggleRuleActive(rule)}
-                      role="switch"
-                      aria-checked={rule.isActive}
-                      title={rule.isActive ? 'Rule Active (Click to disable)' : 'Rule Inactive (Click to enable)'}
-                    >
-                      <span class="toggle-thumb"></span>
-                    </button>
-                  </td>
-                  <td class="font-semibold text-sm">{rule.name}</td>
-                  <td>
-                    <code class="keyword-code">"{rule.matchKeyword}"</code>
-                  </td>
-                  <td>
-                    {#if rule.categoryName}
-                      <span class="badge badge-accent">{rule.categoryName}</span>
-                    {:else}
-                      <span class="text-muted text-xs">—</span>
-                    {/if}
-                  </td>
-                  <td>
-                    {#if rule.autoTags && rule.autoTags.length > 0}
-                      <div class="flex gap-1 flex-wrap">
-                        {#each rule.autoTags as tag}
-                          <span class="badge badge-default text-xs">#{tag}</span>
-                        {/each}
-                      </div>
-                    {:else}
-                      <span class="text-muted text-xs">—</span>
-                    {/if}
-                  </td>
-                  <td style="text-align:right;">
-                    <button type="button" class="btn btn-ghost btn-icon-sm text-expense" onclick={() => deletingRuleId = rule.id} title="Delete Rule">
-                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg>
-                    </button>
-                  </td>
-                </tr>
-              {/each}
-            </tbody>
-          </table>
-        </div>
-      {:else}
-        <div class="empty-state text-sm text-muted" style="padding:48px 0;text-align:center;">
-          No automation rules configured yet. Click <strong>Create Auto-Rule</strong> above or ask the AI Assistant (e.g. <em>"Create an auto rule for Starbucks"</em>).
-        </div>
-      {/if}
+  {:else if rules.length === 0}
+    <div class="empty-state">
+      <div style="font-weight:600;color:var(--color-text-primary);font-size:1.071rem;">No rules yet</div>
+      <p>Create a rule like “when the description contains <em>Starbucks</em>, file it under Food &amp; Dining”. You can also ask the AI Assistant to make one.</p>
+      <button class="btn btn-primary" onclick={() => (showModal = true)}>Create your first rule</button>
     </div>
+  {:else}
+    <section class="panel">
+      <div class="list-head">
+        <h2>{rules.length} {rules.length === 1 ? 'rule' : 'rules'}</h2>
+        <span class="muted">{rules.filter((r) => r.isActive).length} active</span>
+      </div>
+      <ol class="rules">
+        {#each rules as rule, i (rule.id)}
+          <li class="rule" class:off={!rule.isActive} style="animation-delay:{i * 35}ms">
+            <button
+              type="button"
+              class="toggle-switch"
+              class:active={rule.isActive}
+              onclick={() => toggleRuleActive(rule)}
+              role="switch"
+              aria-checked={rule.isActive}
+              aria-label="{rule.isActive ? 'Disable' : 'Enable'} rule {rule.name}"
+              title={rule.isActive ? 'Rule active — click to pause' : 'Rule paused — click to enable'}
+            >
+              <span class="toggle-thumb"></span>
+            </button>
+            <div class="rule-body min-w-0">
+              <div class="rule-name">{rule.name}</div>
+              <p class="rule-sentence">
+                When the description contains <code class="kw">{rule.matchKeyword}</code>
+                {#if rule.categoryName}
+                  , file it under <strong>{rule.categoryName}</strong>
+                {/if}
+                {#if rule.autoTags && rule.autoTags.length > 0}
+                  {rule.categoryName ? ' and' : ','} tag it
+                  {#each rule.autoTags as tag, ti}<span class="tag">#{tag}</span>{ti < rule.autoTags.length - 1 ? ' ' : ''}{/each}
+                {/if}.
+              </p>
+            </div>
+            <button type="button" class="icon-act danger" onclick={() => deletingRuleId = rule.id} title="Delete rule" aria-label="Delete rule">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/></svg>
+            </button>
+          </li>
+        {/each}
+      </ol>
+    </section>
   {/if}
 </div>
 
@@ -214,57 +190,67 @@
 />
 
 <style>
-  .keyword-code {
-    background: rgba(99, 102, 241, 0.12);
-    border: 1px solid rgba(99, 102, 241, 0.25);
-    padding: 2px 8px;
-    border-radius: 6px;
-    color: var(--color-accent);
-    font-family: monospace;
-    font-size: 0.85rem;
-  }
+  .list-head { display: flex; align-items: baseline; justify-content: space-between; padding-bottom: 4px; }
+  .list-head h2 { font-size: 1.286rem; font-weight: 800; letter-spacing: -0.025em; }
+  .muted { font-size: 0.821rem; color: var(--color-text-muted); }
 
-  .opacity-50 {
-    opacity: 0.55;
-  }
-
-  /* Toggle Switch */
-  .toggle-switch {
-    width: 38px;
-    height: 22px;
-    border-radius: 11px;
-    background: rgba(255, 255, 255, 0.12);
-    border: 1px solid var(--color-border);
+  .rules { list-style: none; isolation: isolate; }
+  .rules { margin-top: 4px; }
+  .rule {
     position: relative;
-    cursor: pointer;
+    display: grid;
+    grid-template-columns: 40px minmax(0, 1fr) 32px;
+    gap: 16px;
+    align-items: start;
+    padding: 16px 0;
+    border-bottom: 1px solid var(--color-border-subtle);
+    animation: fadeIn 0.3s var(--ease-out) both;
+    transition: opacity 0.25s ease;
+  }
+  .rule::before { content: ''; position: absolute; inset: 0 -12px; border-radius: 18px; background: var(--color-bg-hover); opacity: 0; transition: opacity 0.15s ease; z-index: -1; }
+  .rule:hover::before { opacity: 1; }
+  .rule.off .rule-body { opacity: 0.5; }
+  .rule-name { font-weight: 800; font-size: 1rem; }
+  .rule-sentence { margin-top: 4px; font-size: 0.929rem; color: var(--color-text-secondary); line-height: 1.7; }
+  .rule-sentence strong { color: var(--color-text-primary); font-weight: 600; }
+  .kw {
+    font-family: var(--font-mono);
+    font-size: 0.857rem;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: var(--color-accent-subtle);
+    color: var(--color-accent);
+  }
+  .tag { color: var(--color-accent); font-weight: 500; }
+
+  .icon-act { width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; border-radius: 6px; color: var(--color-text-muted); opacity: 0; transition: opacity 0.15s ease, background-color var(--transition-fast), color var(--transition-fast); }
+  .rule:hover .icon-act, .rule:focus-within .icon-act { opacity: 1; }
+  .icon-act.danger:hover { background: var(--color-expense-subtle); color: var(--color-expense); }
+
+  .toggle-switch {
+    margin-top: 2px;
+    width: 40px;
+    height: 24px;
+    border-radius: 999px;
+    background: var(--color-bg-active);
+    border: 0;
+    position: relative;
     padding: 0;
-    transition: background 0.2s ease, border-color 0.2s ease;
-    display: inline-flex;
-    align-items: center;
-    vertical-align: middle;
+    transition: background-color 0.22s ease, border-color 0.22s ease;
   }
-
-  .toggle-switch:hover {
-    border-color: rgba(99, 102, 241, 0.4);
-  }
-
-  .toggle-switch.active {
-    background: var(--color-accent);
-    border-color: var(--color-accent);
-  }
-
+  .toggle-switch.active { background: var(--color-accent); border-color: var(--color-accent); }
   .toggle-thumb {
-    width: 16px;
-    height: 16px;
+    width: 20px; height: 20px;
     border-radius: 50%;
-    background: #ffffff;
+    background: #fff;
     position: absolute;
-    left: 2px;
-    transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+    top: 2px; left: 2px;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+    transition: transform 0.3s var(--ease-spring), width 0.15s ease;
   }
-
-  .toggle-switch.active .toggle-thumb {
-    transform: translateX(16px);
-  }
+  .toggle-switch:active .toggle-thumb { width: 24px; }
+  .toggle-switch.active .toggle-thumb { transform: translateX(16px); }
+  .rule:last-child { border-bottom: 0; }
+  .toggle-switch.active:active .toggle-thumb { transform: translateX(12px); }
+  @media (max-width: 768px) { .icon-act { opacity: 1; } }
 </style>

@@ -5,8 +5,15 @@ import { transactions, categories, paymentMethods, recurringBills, budgets, user
 import { eq, and, gte, lte, sql, desc, like } from 'drizzle-orm';
 import { startOfPeriod, endOfPeriod, safeJsonParse } from '../utils/helpers.js';
 import { getUserCurrency, sumIntoCurrency, convertAmount } from '../services/currency.js';
+import { buildDeepReport } from '../services/deepAnalytics.js';
 
 const analyticsRoutes: FastifyPluginAsync = async (fastify) => {
+  // GET /api/analytics/deep?month=YYYY-MM — full analytical report for one month
+  fastify.get('/deep', async (request, reply) => {
+    const query = z.object({ month: z.string().regex(/^\d{4}-\d{2}$/).optional() }).parse(request.query);
+    return reply.send(await buildDeepReport(request.userId, query.month));
+  });
+
   // GET /api/analytics/summary
   fastify.get('/summary', async (request, reply) => {
     const query = z.object({

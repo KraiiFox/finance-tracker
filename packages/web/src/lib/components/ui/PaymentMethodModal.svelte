@@ -14,14 +14,14 @@
   let { open, editingMethod = null, onclose, onSuccess }: Props = $props();
 
   let name = $state('');
-  let color = $state('#6366F1');
+  let color = $state('#0F6B50');
   let icon = $state('credit-card');
   let isDefault = $state(false);
   let saving = $state(false);
 
   const PRESET_COLORS = [
-    '#6366F1', '#10B981', '#F59E0B', '#EF4444', '#0EA5E9', '#8B5CF6',
-    '#EC4899', '#14B8A6', '#F97316', '#84CC16', '#22D3EE', '#A855F7',
+    '#0F6B50', '#15803D', '#4D7C0F', '#A16207', '#C2410C', '#B91C1C', '#9D174D',
+    '#7C5C9E', '#3A64A8', '#0369A1', '#0F766E', '#475569', '#78716C', '#854D0E',
   ];
 
   const PRESET_ICONS = [
@@ -40,7 +40,7 @@
         isDefault = editingMethod.isDefault;
       } else {
         name = '';
-        color = '#6366F1';
+        color = '#0F6B50';
         icon = 'credit-card';
         isDefault = false;
       }
@@ -153,15 +153,15 @@
   .form-input {
     width: 100%;
     padding: 10px 14px;
-    background: var(--bg-tertiary, #1e1e2e);
-    border: 1px solid var(--border-color, #313244);
+    background: var(--color-bg-card);
+    border: 1px solid var(--color-border-strong);
     border-radius: 8px;
-    color: var(--text-primary, #cdd6f4);
+    color: var(--text-primary, var(--color-text-primary));
     font-size: 0.95rem;
   }
   .form-input:focus {
     outline: none;
-    border-color: var(--accent-primary, #6366f1);
+    border-color: var(--accent-primary, var(--color-accent));
   }
   .color-palette {
     display: flex;
@@ -180,8 +180,9 @@
     transform: scale(1.1);
   }
   .color-dot.selected {
-    border-color: #ffffff;
-    transform: scale(1.15);
+    border-color: var(--color-bg-card);
+    box-shadow: 0 0 0 2px var(--color-text-primary);
+    transform: scale(1.1);
   }
   .checkbox-group {
     margin-top: 4px;
@@ -191,7 +192,7 @@
     align-items: center;
     gap: 8px;
     font-size: 0.88rem;
-    color: var(--text-secondary, #a6adc8);
+    color: var(--text-secondary, var(--color-text-secondary));
     cursor: pointer;
   }
   .modal-actions {
@@ -209,11 +210,11 @@
     border: none;
   }
   .btn-secondary {
-    background: var(--bg-tertiary, #1e1e2e);
-    color: var(--text-secondary, #a6adc8);
+    background: var(--bg-tertiary, var(--color-border));
+    color: var(--text-secondary, var(--color-text-secondary));
   }
   .btn-primary {
-    background: var(--accent-primary, #6366f1);
-    color: #ffffff;
+    background: var(--color-primary);
+    color: var(--color-on-primary);
   }
 </style>

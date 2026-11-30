@@ -473,15 +473,15 @@
   }
 
   .insight-card.positive {
-    border-color: rgba(16, 185, 129, 0.3);
+    border-color: color-mix(in srgb, var(--color-income) 30%, transparent);
     background: var(--color-income-subtle);
   }
   .insight-card.warning {
-    border-color: rgba(239, 68, 68, 0.3);
+    border-color: color-mix(in srgb, var(--color-expense) 30%, transparent);
     background: var(--color-expense-subtle);
   }
   .insight-card.info {
-    border-color: rgba(99, 102, 241, 0.3);
+    border-color: color-mix(in srgb, var(--color-accent) 30%, transparent);
     background: var(--color-accent-subtle);
   }
 
@@ -636,7 +636,7 @@
     gap: 8px;
     padding: 8px 12px;
     background: var(--color-income-subtle);
-    border: 1px solid rgba(16, 185, 129, 0.2);
+    border: 1px solid color-mix(in srgb, var(--color-income) 20%, transparent);
     border-radius: 10px;
     font-size: 0.836rem;
     font-weight: 500;

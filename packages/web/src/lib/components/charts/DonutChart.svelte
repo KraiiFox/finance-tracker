@@ -63,7 +63,7 @@
         cy={center}
         r={radius}
         fill="none"
-        stroke="rgba(255, 255, 255, 0.05)"
+        stroke="color-mix(in srgb, var(--color-text-primary) 5%, transparent)"
         stroke-width={strokeWidth}
       />
 
@@ -74,7 +74,7 @@
           cy={center}
           r={radius}
           fill="none"
-          stroke={slice.color || '#6366F1'}
+          stroke={slice.color || 'var(--color-accent)'}
           stroke-width={activeIndex === slice.index ? strokeWidth + 4 : strokeWidth}
           stroke-dasharray={slice.strokeDasharray}
           stroke-dashoffset={slice.strokeDashoffset}
@@ -175,20 +175,20 @@
 
   .donut-center-label {
     font-size: 0.75rem;
-    color: var(--color-text-muted, #a6adc8);
+    color: var(--color-text-muted, var(--color-text-secondary));
     text-transform: uppercase;
     letter-spacing: 0.5px;
   }
 
   .donut-center-value {
     font-size: 1.15rem;
-    color: var(--color-text-primary, #cdd6f4);
+    color: var(--color-text-primary, var(--color-text-primary));
     margin: 2px 0;
   }
 
   .donut-center-sub {
     font-size: 0.72rem;
-    color: var(--color-accent, #6366f1);
+    color: var(--color-accent, var(--color-accent));
   }
 
   .donut-legend {
@@ -203,8 +203,8 @@
     align-items: center;
     justify-content: space-between;
     padding: 6px 10px;
-    background: rgba(255, 255, 255, 0.02);
-    border: 1px solid rgba(255, 255, 255, 0.05);
+    background: color-mix(in srgb, var(--color-text-primary) 2%, transparent);
+    border: 1px solid color-mix(in srgb, var(--color-text-primary) 5%, transparent);
     border-radius: 8px;
     cursor: pointer;
     transition: background 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
@@ -215,8 +215,8 @@
 
   .legend-row:hover,
   .legend-row.active {
-    background: rgba(255, 255, 255, 0.06);
-    border-color: rgba(99, 102, 241, 0.4);
+    background: color-mix(in srgb, var(--color-text-primary) 6%, transparent);
+    border-color: color-mix(in srgb, var(--color-accent) 40%, transparent);
     transform: translateX(2px);
   }
 
@@ -237,7 +237,7 @@
 
   .legend-name {
     font-size: 0.85rem;
-    color: var(--color-text-primary, #cdd6f4);
+    color: var(--color-text-primary, var(--color-text-primary));
   }
 
   .legend-right {
@@ -254,7 +254,7 @@
 
   .legend-pct {
     font-size: 0.75rem;
-    color: var(--color-text-muted, #a6adc8);
+    color: var(--color-text-muted, var(--color-text-secondary));
     min-width: 32px;
     text-align: right;
   }

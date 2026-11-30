@@ -8,6 +8,10 @@
   import Chart from '$lib/components/charts/Chart.svelte';
   import SankeyDiagram from '$lib/components/charts/SankeyDiagram.svelte';
   import SegmentedControl from '$lib/components/ui/SegmentedControl.svelte';
+  import CountUp from '$lib/components/ui/CountUp.svelte';
+  import { chartTheme, baseTooltip } from '$lib/theme';
+  import { auth } from '$lib/stores';
+  import QuickAddModal from '$lib/components/ui/QuickAddModal.svelte';
 
   let loading = $state(true);
   let mounted = $state(false);
@@ -61,22 +65,30 @@
         {
           label: 'Income',
           data: trends.map(t => formatAmountWithConversion(t.income, t.currency || summary?.currency || $settings?.currency || 'USD').amount),
-          borderColor: '#10B981',
-          backgroundColor: 'rgba(16, 185, 129, 0.08)',
+          borderColor: $chartTheme.income,
+          backgroundColor: $chartTheme.incomeFill,
           fill: true,
           tension: 0.4,
-          pointRadius: 4,
-          pointBackgroundColor: '#10B981',
+          borderWidth: 3,
+          pointRadius: 0,
+          pointHoverRadius: 5,
+          pointHoverBorderWidth: 2,
+          pointHoverBorderColor: $chartTheme.surface,
+          pointBackgroundColor: $chartTheme.income,
         },
         {
           label: 'Expenses',
           data: trends.map(t => formatAmountWithConversion(t.expenses, t.currency || summary?.currency || $settings?.currency || 'USD').amount),
-          borderColor: '#EF4444',
-          backgroundColor: 'rgba(239, 68, 68, 0.08)',
+          borderColor: $chartTheme.expense,
+          backgroundColor: $chartTheme.expenseFill,
           fill: true,
           tension: 0.4,
-          pointRadius: 4,
-          pointBackgroundColor: '#EF4444',
+          borderWidth: 3,
+          pointRadius: 0,
+          pointHoverRadius: 5,
+          pointHoverBorderWidth: 2,
+          pointHoverBorderColor: $chartTheme.surface,
+          pointBackgroundColor: $chartTheme.expense,
         },
       ],
     };
@@ -88,8 +100,10 @@
       labels: categoryData?.data.slice(0, 8).map(c => c.categoryName ?? 'Other') ?? [],
       datasets: [{
         data: categoryData?.data.slice(0, 8).map(c => formatAmountWithConversion(c.total, categoryData?.currency || summary?.currency || $settings?.currency || 'USD').amount) ?? [],
-        backgroundColor: ['#6366F1','#10B981','#F59E0B','#EF4444','#0EA5E9','#8B5CF6','#EC4899','#14B8A6'],
+        backgroundColor: $chartTheme.palette.slice(0, 8),
         borderWidth: 0,
+        borderRadius: 8,
+        spacing: 3,
         hoverOffset: 6,
       }],
     };
@@ -98,39 +112,37 @@
   let chartOptions = $derived<any>({
     responsive: true,
     maintainAspectRatio: false,
+    interaction: { mode: 'index', intersect: false },
+    animation: { duration: 700, easing: 'easeOutQuart' },
     plugins: {
       legend: { display: false },
       tooltip: {
-        backgroundColor: '#13131C',
-        borderColor: '#1E1E2E',
-        borderWidth: 1,
-        titleColor: '#F0F0F8',
-        bodyColor: '#8888A0',
-        padding: 12,
+        ...baseTooltip($chartTheme),
         callbacks: {
-          label: (ctx: any) => ` ${formatCurrency(ctx.parsed.y ?? ctx.parsed)}`
+          label: (ctx: any) => ` ${ctx.dataset.label}: ${formatCurrency(ctx.parsed.y ?? ctx.parsed)}`
         }
       },
     },
     scales: {
       x: {
-        grid: { color: '#1E1E2E' },
-        ticks: { color: '#8888A0', font: { size: 11, family: 'Inter' } },
+        grid: { display: false },
+        ticks: { color: $chartTheme.textMuted, font: { size: 11, family: 'Manrope' } },
         border: { display: false },
       },
       y: {
-        grid: { color: '#1E1E2E' },
+        grid: { color: $chartTheme.grid, drawTicks: false },
         ticks: {
-          color: '#8888A0',
-          font: { size: 10, family: 'Inter' },
+          color: $chartTheme.textMuted,
+          padding: 8,
+          maxTicksLimit: 5,
+          font: { size: 11, family: 'Manrope' },
           callback: (v: any) => {
             const num = Number(v);
             if (isNaN(num)) return v;
-            const code = $activeTargetCurrency || 'USD';
             if (Math.abs(num) >= 1000) {
-              return `${code} ${(num / 1000).toLocaleString(undefined, { maximumFractionDigits: 1 })}k`;
+              return `${(num / 1000).toLocaleString(undefined, { maximumFractionDigits: 1 })}k`;
             }
-            return `${code} ${num}`;
+            return `${num}`;
           }
         },
         border: { display: false },
@@ -138,25 +150,21 @@
     }
   });
 
-  const doughnutOptions = {
+  let doughnutOptions = $derived<any>({
     responsive: true,
     maintainAspectRatio: false,
-    cutout: '70%',
+    cutout: '68%',
+    animation: { animateRotate: true, duration: 800, easing: 'easeOutQuart' },
     plugins: {
       legend: { display: false },
       tooltip: {
-        backgroundColor: '#13131C',
-        borderColor: '#1E1E2E',
-        borderWidth: 1,
-        titleColor: '#F0F0F8',
-        bodyColor: '#8888A0',
-        padding: 12,
+        ...baseTooltip($chartTheme),
         callbacks: {
-          label: (ctx: any) => ` ${ctx.label}: ${ctx.parsed.toFixed(1)}%`
+          label: (ctx: any) => ` ${ctx.label}: ${formatCurrency(ctx.parsed)}`
         }
       },
     },
-  };
+  });
 
   const periodLabels: Record<string, string> = { weekly: 'This Week', monthly: 'This Month', quarterly: 'This Quarter', yearly: 'This Year' };
   const periodOptions = [
@@ -182,15 +190,63 @@
       ? formatCurrency(summary.netSavings, summary.currency || $settings?.currency)
       : '$0.00'
   );
+
+  let cur = $derived(summary?.currency || $settings?.currency);
+  let fmtMoney = $derived.by(() => { $autoConvert; $activeTargetCurrency; const c = cur; return (n: number) => formatCurrency(n, c); });
+  let rate = $derived(Math.max(0, Math.min(100, Number(summary?.savingsRate ?? 0))));
+
+  let greeting = $derived.by(() => {
+    const h = new Date().getHours();
+    return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
+  });
+  let firstName = $derived(($auth.user?.displayName ?? '').split(' ')[0]);
+
+  function fmtDate(d: string) {
+    const dt = new Date(d + 'T00:00:00');
+    return isNaN(dt.getTime()) ? d : dt.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  }
+  function daysUntil(d: string) {
+    const ms = new Date(d + 'T00:00:00').getTime() - new Date(new Date().toISOString().slice(0, 10) + 'T00:00:00').getTime();
+    const n = Math.round(ms / 86400000);
+    return n <= 0 ? 'Today' : n === 1 ? 'Tomorrow' : `In ${n} days`;
+  }
+
+  let catRows = $derived((categoryData?.data ?? []).slice(0, 7));
+  let catMax = $derived(Math.max(1, ...catRows.map((c) => c.percentage)));
+  let dateRangeLabel = $derived.by(() => {
+    const r = summary?.dateRange;
+    if (!r) return periodLabels[$selectedPeriod];
+    const f = (d: string) => new Date(d + 'T00:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+    return `${f(r.start.slice(0, 10))} – ${f(r.end.slice(0, 10))}`;
+  });
+
+  let quickAdd = $state<null | 'income' | 'expense'>(null);
+  let billsDueTotal = $derived(upcomingBills.reduce((s, b) => s + b.amount, 0));
+
+  // Activity grouped by day
+  let activityGroups = $derived.by(() => {
+    const out: { key: string; label: string; rows: Transaction[] }[] = [];
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    for (const tx of recentTx.slice(0, 8)) {
+      let g = out[out.length - 1];
+      if (!g || g.key !== tx.date) {
+        const d = new Date(tx.date + 'T00:00:00');
+        const diff = Math.round((today.getTime() - d.getTime()) / 86400000);
+        const label = diff === 0 ? 'Today' : diff === 1 ? 'Yesterday' : d.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
+        out.push((g = { key: tx.date, label, rows: [] }));
+      }
+      g.rows.push(tx);
+    }
+    return out;
+  });
+  const periodWord: Record<string, string> = { weekly: 'this week', monthly: 'this month', quarterly: 'this quarter', yearly: 'this year' };
 </script>
 
-
-
-<div class="page">
-  <div class="page-header">
+<div class="page dashboard">
+  <header class="page-header">
     <div class="page-title">
-      <h1>Dashboard</h1>
-      <p>Your financial overview at a glance</p>
+      <h1>{greeting}{firstName ? `, ${firstName}` : ''}</h1>
+      <p>{new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</p>
     </div>
     <div class="page-actions">
       <SegmentedControl
@@ -200,483 +256,304 @@
         ariaLabel="Select period"
       />
     </div>
-  </div>
+  </header>
 
-  <!-- Mobile hero card (hidden on desktop) -->
-  <div class="hero-card mobile-only animate-hero">
-    <div class="hero-top">
-      <span class="hero-label">{periodLabels[$selectedPeriod]}</span>
-      <span class="hero-badge">Savings</span>
-    </div>
-    {#if loading}
-      <div class="skeleton" style="height:35px;width:55%;border-radius:8px;"></div>
-    {:else}
-      <div class="hero-value font-mono">{fmtSavings}</div>
-    {/if}
-    <div class="hero-breakdown">
-      <span class="hero-inc">
-      <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><path d="M12 5l7 9H5z"/></svg>
-      {fmtIncome}
-    </span>
-    <span class="hero-exp">
-      <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><path d="M12 19l-7-9h14z"/></svg>
-      {fmtExpenses}
-    </span>
-    </div>
-  </div>
-
-  <!-- Stat Cards -->
-  <div class="grid-4 stagger">
-    <StatCard
-      label="Total Income"
-      value={fmtIncome}
-      accent="var(--color-income)"
-      loading={loading}
-    />
-    <StatCard
-      label="Total Expenses"
-      value={fmtExpenses}
-      accent="var(--color-expense)"
-      loading={loading}
-    />
-    <StatCard
-      label="Net Savings"
-      value={fmtSavings}
-      accent="var(--color-accent)"
-      loading={loading}
-    />
-    <StatCard
-      label="Savings Rate"
-      value={summary ? `${summary.savingsRate}%` : '0%'}
-      accent="var(--color-warning)"
-      loading={loading}
-    />
-  </div>
-
-  <!-- Charts row -->
-  <div class="charts-row">
-    <div class="card" style="flex: 2; min-height: 280px;">
-      <div class="card-header">
-        <h3>Income vs Expenses</h3>
-        <span class="text-muted text-sm">6-month trend</span>
-      </div>
-      <div class="chart-container" style="height: 220px; margin-top: 16px;">
-        {#if loading}
-          <div class="skeleton" style="width:100%;height:100%;"></div>
+  <div class="dash-grid">
+    <div class="col">
+      <!-- Hero -->
+      <section class="hero-card" aria-label="Summary for {periodLabels[$selectedPeriod]}">
+        <div class="hero-label">Saved {periodWord[$selectedPeriod]}</div>
+        {#if loading && !summary}
+          <div class="hero-skel"></div>
         {:else}
-          <Chart type="line" data={trendChartData} options={chartOptions} height="220px" />
-        {/if}
-      </div>
-    </div>
-
-    <div class="card" style="flex: 1; min-height: 280px;">
-      <div class="card-header">
-        <h3>Spending by Category</h3>
-        <span class="text-muted text-sm">{periodLabels[$selectedPeriod]}</span>
-      </div>
-      {#if loading || !categoryData}
-        <div class="skeleton" style="width:180px;height:180px;border-radius:50%;margin: 20px auto;"></div>
-      {:else if categoryData.data.length === 0}
-        <div class="empty-state">
-          <p>No spending data</p>
-        </div>
-      {:else}
-        <div class="doughnut-layout">
-          <div class="doughnut-wrapper">
-            <Chart type="doughnut" data={categoryChartData} options={doughnutOptions} height="160px" />
+          <div class="hero-figure" class:neg={(summary?.netSavings ?? 0) < 0}>
+            <CountUp value={summary?.netSavings ?? 0} format={fmtMoney} duration={900} />
           </div>
-          <div class="doughnut-legend">
-            {#each categoryData.data.slice(0,6) as cat, i}
-              <div class="cat-legend-item">
-                <div class="color-dot" style="background:{['#6366F1','#10B981','#F59E0B','#EF4444','#0EA5E9','#8B5CF6'][i]};"></div>
-                <span class="truncate text-sm" style="flex:1;">{cat.categoryName ?? 'Other'}</span>
-                <span class="text-sm font-medium">{cat.percentage}%</span>
+        {/if}
+        <div class="hero-chip">
+          {#if (summary?.netSavings ?? 0) >= 0}
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+            You kept {Number(summary?.savingsRate ?? 0).toFixed(0)}% of what came in
+          {:else}
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M12 5v14M5 12l7 7 7-7"/></svg>
+            You spent more than came in
+          {/if}
+        </div>
+
+        <dl class="hero-facts">
+          <div><dt>Money in</dt><dd><CountUp value={summary?.totalIncome ?? 0} format={fmtMoney} /></dd></div>
+          <div><dt>Money out</dt><dd><CountUp value={summary?.totalExpenses ?? 0} format={fmtMoney} /></dd></div>
+          <div><dt>Bills next 7 days</dt><dd><CountUp value={billsDueTotal} format={fmtMoney} /></dd></div>
+        </dl>
+
+        <div class="hero-actions">
+          <button class="pill-light" onclick={() => (quickAdd = 'income')}>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+            Add money in
+          </button>
+          <button class="pill-coral" onclick={() => (quickAdd = 'expense')}>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M5 12h14"/></svg>
+            Log spending
+          </button>
+        </div>
+      </section>
+
+      <!-- Activity -->
+      <section class="panel">
+        <div class="panel-head">
+          <h2>Activity</h2>
+          <a href="/transactions" class="see-all">See all</a>
+        </div>
+        {#if loading && recentTx.length === 0}
+          {#each [1,2,3,4,5] as _}
+            <div class="row-skel"><span class="skeleton av"></span><span class="skeleton ln"></span></div>
+          {/each}
+        {:else if recentTx.length === 0}
+          <div class="empty-state"><p>No activity yet. Tap “Log spending” to add your first entry.</p></div>
+        {:else}
+          {#each activityGroups as g, gi (g.key)}
+            <div class="day-label" style="animation-delay:{gi * 50}ms">{g.label}</div>
+            {#each g.rows as tx, i (tx.id)}
+              <div class="act-row" style="animation-delay:{gi * 50 + i * 30}ms">
+                <span class="avatar" style="--c:{tx.categoryColor ?? 'var(--color-text-muted)'}">{(tx.description || '?').trim()[0]?.toUpperCase()}</span>
+                <span class="act-main min-w-0">
+                  <span class="act-title truncate">{tx.description}</span>
+                  <span class="act-sub truncate">{tx.categoryName ?? 'Uncategorized'}{tx.tags?.length ? ' · #' + tx.tags[0] : ''}</span>
+                </span>
+                <span class="act-amt" class:in={tx.type === 'income'}>{tx.type === 'income' ? '+' : ''}{formatCurrency(tx.amount, tx.currency)}</span>
               </div>
             {/each}
+          {/each}
+        {/if}
+      </section>
+    </div>
+
+    <div class="col">
+      <!-- Coming up -->
+      <section class="panel">
+        <div class="panel-head">
+          <h2>Coming up</h2>
+          <a href="/bills" class="see-all">Bills</a>
+        </div>
+        {#if loading && upcomingBills.length === 0}
+          <div class="tiles"><div class="skeleton tile-skel"></div><div class="skeleton tile-skel"></div></div>
+        {:else if upcomingBills.length === 0}
+          <p class="quiet">Nothing due in the next 7 days. Nice.</p>
+        {:else}
+          <div class="tiles">
+            {#each upcomingBills as bill, i (bill.id)}
+              <a href="/bills" class="bill-tile" class:soon={i === 0} style="animation-delay:{i * 60}ms">
+                <span class="bt-when">{daysUntil(bill.nextDueDate)}</span>
+                <span class="bt-name truncate">{bill.name}</span>
+                <span class="bt-amt">{formatCurrency(bill.amount, bill.currency)}</span>
+              </a>
+            {/each}
+          </div>
+        {/if}
+      </section>
+
+      <!-- Where it went -->
+      <section class="panel">
+        <div class="panel-head">
+          <h2>Where it went</h2>
+          <a href="/analytics" class="see-all">Insights</a>
+        </div>
+        {#if loading && !categoryData}
+          <div class="skeleton" style="height:130px;border-radius:18px;"></div>
+        {:else if catRows.length === 0}
+          <p class="quiet">No spending {periodWord[$selectedPeriod]} yet.</p>
+        {:else}
+          <div class="donut-row">
+            <div class="donut"><Chart type="doughnut" data={categoryChartData} options={doughnutOptions} height="100%" /></div>
+            <ul class="legend-list">
+              {#each catRows.slice(0, 5) as cat, i}
+                <li style="animation-delay:{i * 50}ms">
+                  <span class="dot" style="background:{$chartTheme.palette[i]}"></span>
+                  <span class="truncate" style="flex:1">{cat.categoryName ?? 'Other'}</span>
+                  <span class="pct">{cat.percentage}%</span>
+                </li>
+              {/each}
+            </ul>
+          </div>
+        {/if}
+      </section>
+
+      <!-- Trend -->
+      <section class="panel">
+        <div class="panel-head">
+          <h2>Last 6 months</h2>
+          <div class="legend">
+            <span><i style="background:{$chartTheme.income}"></i>In</span>
+            <span><i style="background:{$chartTheme.expense}"></i>Out</span>
           </div>
         </div>
+        <div style="height: 180px; position: relative;">
+          {#if loading && trends.length === 0}
+            <div class="skeleton" style="width:100%;height:100%;border-radius:18px;"></div>
+          {:else}
+            <Chart type="line" data={trendChartData} options={chartOptions} height="180px" />
+          {/if}
+        </div>
+      </section>
+
+      {#if insights.length > 0}
+        <section class="panel">
+          <div class="panel-head"><h2>Good to know</h2></div>
+          <ul class="notes">
+            {#each insights as insight, i}
+              <li class="note {insight.type}" style="animation-delay:{i * 60}ms">
+                <span class="note-ic">
+                  {#if insight.type === 'positive'}
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><polyline points="20 6 9 17 4 12" /></svg>
+                  {:else if insight.type === 'warning'}
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><path d="M12 8v5M12 17h.01"/></svg>
+                  {:else}
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><path d="M12 16v-5M12 8h.01"/></svg>
+                  {/if}
+                </span>
+                <div>
+                  <div class="note-title">{insight.title}</div>
+                  <div class="note-msg">{insight.message}</div>
+                </div>
+              </li>
+            {/each}
+          </ul>
+        </section>
       {/if}
     </div>
   </div>
 
-  <!-- Cash Flow Diagram -->
   {#if sankeyData}
-    <div class="card" style="margin-top: 24px;">
-      <div class="card-header">
-        <h3>Cash Flow</h3>
-        <span class="text-muted text-xs">Income & Expense Breakdown</span>
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Cash flow</h2>
+        <span class="text-muted">{periodLabels[$selectedPeriod]}</span>
       </div>
       <SankeyDiagram data={sankeyData} />
-    </div>
+    </section>
   {/if}
-
-  <!-- Insights + Upcoming Bills -->
-  <div class="bottom-row">
-    <!-- Insights -->
-    <div class="card" style="flex:1;">
-      <div class="card-header" style="margin-bottom:16px;">
-        <h3>Actionable Insights</h3>
-      </div>
-      {#if loading}
-        {#each [1,2,3] as _}
-          <div class="skeleton" style="height:60px;border-radius:10px;margin-bottom:8px;"></div>
-        {/each}
-      {:else if insights.length === 0}
-        <div class="empty-state"><p>No insights yet. Add more transactions to get started.</p></div>
-      {:else}
-        <div class="flex-col gap-2 stagger">
-          {#each insights as insight}
-            <div class="insight-card {insight.type} animate-fade-in">
-              <div class="insight-icon">
-                {#if insight.type === 'positive'}
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12" /></svg>
-                {:else if insight.type === 'warning'}
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" /><line x1="12" y1="9" x2="12" y2="13" /><line x1="12" y1="17" x2="12.01" y2="17" /></svg>
-                {:else}
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10" /><line x1="12" y1="16" x2="12" y2="12" /><line x1="12" y1="8" x2="12.01" y2="8" /></svg>
-                {/if}
-              </div>
-              <div style="flex:1;min-width:0;">
-                <div style="font-size:0.836rem;font-weight:600;color:var(--color-text-primary);">{insight.title}</div>
-                <div style="font-size:0.786rem;color:var(--color-text-secondary);margin-top:2px;">{insight.message}</div>
-              </div>
-            </div>
-          {/each}
-        </div>
-      {/if}
-    </div>
-
-    <!-- Upcoming Bills -->
-    <div class="card" style="flex:1;">
-      <div class="card-header" style="margin-bottom:16px;">
-        <h3>Due This Week</h3>
-        <a href="/bills" class="text-sm text-accent">View all</a>
-      </div>
-      {#if loading}
-        {#each [1,2] as _}
-          <div class="skeleton" style="height:52px;border-radius:10px;margin-bottom:8px;"></div>
-        {/each}
-      {:else if upcomingBills.length === 0}
-        <div class="empty-state"><p>No bills due this week.</p></div>
-      {:else}
-        <div class="flex-col gap-2">
-          {#each upcomingBills as bill}
-            <div class="bill-row">
-              <div class="color-dot" style="background:{bill.categoryColor ?? 'var(--color-accent)'};"></div>
-              <div style="flex:1;min-width:0;">
-                <div class="truncate" style="font-size:0.886rem;font-weight:500;">{bill.name}</div>
-                <div class="text-muted text-xs">Due {bill.nextDueDate}</div>
-              </div>
-              <div class="amount-expense">{formatCurrency(bill.amount, bill.currency)}</div>
-            </div>
-          {/each}
-        </div>
-      {/if}
-    </div>
-  </div>
-
-  <!-- Recent Transactions -->
-  <div class="card">
-    <div class="card-header" style="margin-bottom:16px;">
-      <h3>Recent Transactions</h3>
-      <a href="/transactions" class="text-sm text-accent">View all</a>
-    </div>
-    {#if loading}
-      {#each [1,2,3,4,5] as _}
-        <div class="skeleton" style="height:44px;border-radius:8px;margin-bottom:6px;"></div>
-      {/each}
-    {:else if recentTx.length === 0}
-      <div class="empty-state"><p>No transactions yet.</p></div>
-    {:else}
-      <div class="table-wrapper desktop-table-wrapper" style="border:none;">
-        <table>
-          <thead>
-            <tr>
-              <th>Date</th>
-              <th>Description</th>
-              <th>Category</th>
-              <th style="text-align:right;">Amount</th>
-            </tr>
-          </thead>
-          <tbody>
-            {#each recentTx as tx}
-              <tr>
-                <td class="text-muted text-sm" style="white-space:nowrap;">{tx.date}</td>
-                <td>
-                  <div class="truncate" style="max-width:240px;">{tx.description}</div>
-                </td>
-                <td>
-                  {#if tx.categoryName}
-                    <span class="badge badge-default" style="border-color:{tx.categoryColor || '#6366F1'}40;background:{tx.categoryColor || '#6366F1'}15;color:var(--color-text-primary);">
-                      <span class="color-dot" style="background:{tx.categoryColor ?? '#6366F1'};width:6px;height:6px;"></span>
-                      {tx.categoryName}
-                    </span>
-                  {:else}
-                    <span class="text-muted text-sm">Uncategorized</span>
-                  {/if}
-                </td>
-                <td style="text-align:right;">
-                  <span class="{tx.type === 'income' ? 'amount-income' : 'amount-expense'}">
-                    {tx.type === 'income' ? '+' : '-'}{formatCurrency(tx.amount, tx.currency)}
-                  </span>
-                </td>
-              </tr>
-            {/each}
-          </tbody>
-        </table>
-      </div>
-
-      <div class="mobile-tx-cards">
-        {#each recentTx as tx}
-          <div class="mobile-tx-card">
-            <div class="mobile-tx-main">
-              <div class="mobile-cat-pill" style="background:{tx.categoryColor ?? 'var(--color-accent)'}18;">
-                <span class="color-dot" style="background:{tx.categoryColor ?? 'var(--color-accent)'};"></span>
-              </div>
-              <div class="mobile-tx-details min-w-0">
-                <div class="mobile-tx-title truncate">{tx.description}</div>
-                <div class="mobile-tx-sub">
-                  <span>{tx.date}</span>
-                  {#if tx.categoryName}
-                    <span>•</span>
-                    <span class="truncate">{tx.categoryName}</span>
-                  {/if}
-                </div>
-              </div>
-            </div>
-            <div class="mobile-tx-amount {tx.type === 'income' ? 'amount-income' : 'amount-expense'}">
-              {tx.type === 'income' ? '+' : '-'}{formatCurrency(tx.amount, tx.currency)}
-            </div>
-          </div>
-        {/each}
-      </div>
-    {/if}
-  </div>
 </div>
 
+<QuickAddModal open={quickAdd !== null} initialType={quickAdd ?? 'expense'} onclose={() => (quickAdd = null)} onSuccess={load} />
+
 <style>
-  .card-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-  }
+  .dash-grid { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); gap: 24px; align-items: start; }
+  .col { display: flex; flex-direction: column; gap: 24px; min-width: 0; }
 
-  .mobile-only { display: none; }
-
-  @media (max-width: 768px) {
-    .mobile-only { display: block; }
+  /* Hero */
+  .hero-card { animation: heroIn 0.6s var(--ease-out) both; }
+  @keyframes heroIn { from { opacity: 0; transform: translateY(10px) scale(0.985); } to { opacity: 1; transform: none; } }
+  .hero-figure.neg { color: #FFD2C4; }
+  .hero-skel { height: 58px; width: 60%; margin-top: 8px; border-radius: 14px; background: rgba(255,255,255,0.12); animation: pulse 1.4s ease-in-out infinite; }
+  .hero-facts { display: flex; flex-wrap: wrap; gap: 16px 40px; margin-top: 28px; }
+  .hero-facts dt { font-size: 0.893rem; opacity: 0.7; font-weight: 600; }
+  .hero-facts dd { font-size: 1.429rem; font-weight: 800; letter-spacing: -0.03em; margin-top: 2px; }
+  .hero-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 28px; }
+  .pill-light, .pill-coral {
+    display: inline-flex; align-items: center; gap: 8px;
+    height: 46px; padding: 0 22px;
+    border-radius: 999px;
+    white-space: nowrap;
+    font-weight: 800; font-size: 0.964rem;
+    transition: transform 0.2s var(--ease-spring), box-shadow 0.2s ease, filter 0.2s ease;
   }
+  .pill-light { background: #fff; color: #0E3B37; }
+  .pill-coral { background: var(--color-coral); color: var(--color-on-coral); }
+  .pill-light:hover, .pill-coral:hover { transform: translateY(-2px); box-shadow: 0 10px 22px -10px rgba(0,0,0,0.5); }
+  .pill-light:active, .pill-coral:active { transform: scale(0.95); }
+  .pill-coral:hover { filter: brightness(1.05); }
 
-  .hero-card {
-    background: linear-gradient(135deg, rgba(99, 102, 241, 0.16), rgba(99, 102, 241, 0.04) 55%, transparent);
-    border: 1px solid rgba(99, 102, 241, 0.28);
-    border-radius: 20px;
-    padding: 18px 18px 14px 18px;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
+  .see-all { font-weight: 800; color: var(--color-accent); font-size: 0.929rem; transition: opacity 0.15s ease; }
+  .see-all:hover { opacity: 0.75; }
+  .quiet { color: var(--color-text-muted); font-weight: 500; }
 
-  @keyframes heroIn {
-    from { opacity: 0; transform: translateY(10px) scale(0.985); }
-    to   { opacity: 1; transform: translateY(0) scale(1); }
-  }
-  .animate-hero { animation: heroIn 320ms var(--ease-ios) both; }
-
-  .hero-top {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-  }
-  .hero-label {
-    font-size: 0.76rem;
-    font-weight: 600;
+  /* Activity */
+  .day-label {
+    font-size: 0.786rem;
+    font-weight: 800;
+    letter-spacing: 0.04em;
     text-transform: uppercase;
-    letter-spacing: 0.06em;
-    color: var(--color-text-secondary);
+    color: var(--color-text-muted);
+    margin: 18px 0 4px;
+    animation: fadeIn 0.3s var(--ease-out) both;
   }
-  .hero-badge {
-    font-size: 0.68rem;
-    font-weight: 600;
-    padding: 3px 10px;
-    border-radius: 100px;
-    background: var(--color-accent-subtle);
-    color: var(--color-accent);
-  }
-  .hero-value {
-    font-size: 2rem;
-    font-weight: 700;
-    letter-spacing: -0.03em;
-    color: var(--color-text-primary);
-    line-height: 1.1;
-  }
-  .hero-breakdown {
+  .day-label:first-of-type { margin-top: 4px; }
+  .act-row {
     display: flex;
+    align-items: center;
     gap: 14px;
-    font-size: 0.8rem;
-    font-weight: 600;
+    padding: 9px 10px;
+    margin: 0 -10px;
+    border-radius: 18px;
+    transition: background-color 0.15s ease;
+    animation: fadeIn 0.35s var(--ease-out) both;
   }
-  .hero-inc { color: var(--color-income); }
-  .hero-exp { color: var(--color-expense); }
-
-  .charts-row {
-    display: flex;
-    gap: 16px;
+  .act-row:hover { background: var(--color-bg-hover); }
+  .avatar {
+    width: 44px; height: 44px; border-radius: 50%; flex-shrink: 0;
+    display: flex; align-items: center; justify-content: center;
+    font-weight: 800; font-size: 1rem;
+    color: color-mix(in srgb, var(--c) 80%, var(--color-text-primary));
+    background: color-mix(in srgb, var(--c) 16%, var(--color-bg-card));
+    transition: transform 0.25s var(--ease-spring);
   }
+  .act-row:hover .avatar { transform: scale(1.08) rotate(-6deg); }
+  .act-main { display: flex; flex-direction: column; flex: 1; }
+  .act-title { font-weight: 700; }
+  .act-sub { font-size: 0.857rem; color: var(--color-text-muted); font-weight: 500; }
+  .act-amt { font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .act-amt.in { color: var(--color-income); }
+  .row-skel { display: flex; align-items: center; gap: 14px; padding: 9px 0; }
+  .row-skel .av { width: 44px; height: 44px; border-radius: 50%; }
+  .row-skel .ln { flex: 1; height: 18px; border-radius: 9px; }
 
-  @media (max-width: 1024px) {
-    .charts-row { flex-direction: column; }
-  }
-
-  .bottom-row {
-    display: flex;
-    gap: 16px;
-  }
-
-  @media (max-width: 1024px) {
-    .bottom-row { flex-direction: column; }
-  }
-
-  .cat-legend-item {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-
-  .bill-row {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 10px 12px;
-    border-radius: var(--radius);
+  /* Coming up tiles */
+  .tiles { display: flex; gap: 12px; overflow-x: auto; padding: 2px 2px 6px; margin: -2px; scrollbar-width: none; }
+  .tiles::-webkit-scrollbar { display: none; }
+  .bill-tile {
+    flex: 0 0 136px;
+    display: flex; flex-direction: column;
     background: var(--color-bg-elevated);
-    border: 1px solid var(--color-border);
+    border-radius: 20px;
+    padding: 14px;
+    animation: fadeIn 0.35s var(--ease-out) both;
+    transition: transform 0.25s var(--ease-spring), box-shadow 0.2s ease;
   }
+  .bill-tile:hover { transform: translateY(-3px); box-shadow: var(--shadow); }
+  .bill-tile.soon { background: var(--color-coral-subtle); }
+  .bt-when { font-size: 0.821rem; font-weight: 800; color: var(--color-text-muted); }
+  .bill-tile.soon .bt-when { color: var(--color-expense); }
+  .bt-name { font-weight: 800; margin-top: 22px; }
+  .bt-amt { color: var(--color-text-secondary); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .tile-skel { flex: 0 0 136px; height: 104px; border-radius: 20px; }
 
-  .chart-container { position: relative; }
+  /* Donut */
+  .donut-row { display: flex; align-items: center; gap: 20px; }
+  .donut { width: 124px; height: 124px; flex-shrink: 0; }
+  .legend-list { list-style: none; flex: 1; display: flex; flex-direction: column; gap: 9px; min-width: 0; font-weight: 600; }
+  .legend-list li { display: flex; align-items: center; gap: 10px; animation: fadeIn 0.3s var(--ease-out) both; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
+  .pct { font-variant-numeric: tabular-nums; font-weight: 800; }
 
-  .doughnut-layout {
-    display: flex;
-    gap: 24px;
-    align-items: center;
-    margin-top: 16px;
-  }
-  .doughnut-wrapper { width: 160px; height: 160px; flex-shrink: 0; }
-  .doughnut-legend { flex: 1; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .legend { display: flex; gap: 14px; font-size: 0.857rem; font-weight: 700; color: var(--color-text-secondary); }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .legend i { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
 
-  .desktop-table-wrapper { display: block; }
-  .mobile-tx-cards { display: none; }
+  /* Notes */
+  .notes { list-style: none; display: flex; flex-direction: column; gap: 14px; }
+  .note { display: flex; gap: 12px; animation: fadeIn 0.3s var(--ease-out) both; }
+  .note-ic { width: 30px; height: 30px; border-radius: 50%; flex-shrink: 0; display: flex; align-items: center; justify-content: center; background: var(--color-info-subtle); color: var(--color-info); }
+  .note.positive .note-ic { background: var(--color-income-subtle); color: var(--color-income); }
+  .note.warning .note-ic { background: var(--color-warning-subtle); color: var(--color-warning); }
+  .note-title { font-weight: 800; }
+  .note-msg { font-size: 0.893rem; color: var(--color-text-secondary); font-weight: 500; margin-top: 1px; }
 
+  @media (max-width: 1100px) { .dash-grid { grid-template-columns: 1fr; } }
   @media (max-width: 768px) {
-    .desktop-table-wrapper { display: none; }
-    .mobile-tx-cards {
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-      padding: 10px;
-    }
-
-    .mobile-tx-card {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      padding: 12px 14px;
-      background: var(--color-bg-elevated);
-      border: 1px solid var(--color-border);
-      border-radius: var(--radius-lg);
-    }
-
-    .mobile-tx-main {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      flex: 1;
-      min-width: 0;
-    }
-
-    .mobile-cat-pill {
-      width: 32px;
-      height: 32px;
-      border-radius: 50%;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      flex-shrink: 0;
-    }
-
-    .mobile-tx-details {
-      display: flex;
-      flex-direction: column;
-      gap: 2px;
-    }
-
-    .mobile-tx-title {
-      font-size: 0.886rem;
-      font-weight: 600;
-      color: var(--color-text-primary);
-    }
-
-    .mobile-tx-sub {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      font-size: 0.75rem;
-      color: var(--color-text-muted);
-    }
-
-    .mobile-tx-amount {
-      font-size: 0.929rem;
-      font-weight: 700;
-      flex-shrink: 0;
-    }
-
-    .page-header {
-      flex-direction: column;
-      align-items: stretch;
-      gap: 12px;
-    }
-
-    .page-header .page-actions {
-      width: 100%;
-      justify-content: center;
-    }
-
-    .page-header .page-actions :global(.segmented) {
-      flex: 0 1 auto;
-      min-width: 0;
-      width: fit-content;
-    }
-
-    .doughnut-layout {
-      flex-direction: column;
-      align-items: center;
-      gap: 16px;
-    }
-
-    .doughnut-legend {
-      width: 100%;
-    }
-
-    .charts-row .card,
-    .bottom-row .card {
-      flex: 1 1 auto !important;
-      width: 100%;
-    }
-  }
-
-  @media (max-width: 420px) {
-    .grid-4 {
-      gap: 8px;
-    }
-
-    .doughnut-wrapper {
-      width: 150px;
-      height: 150px;
-    }
-
-    .stat-value {
-      font-size: 1rem;
-    }
+    .page-header .page-actions :global(.segmented) { width: 100%; }
+    .page-header .page-actions :global(.seg-btn) { flex: 1; }
+    .hero-facts { gap: 12px 24px; }
+    .hero-facts dd { font-size: 1.143rem; }
+    .pill-light, .pill-coral { flex: 1; justify-content: center; padding: 0 12px; font-size: 0.893rem; white-space: nowrap; }
   }
 </style>

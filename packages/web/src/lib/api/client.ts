@@ -172,6 +172,7 @@ export const api = {
     daily: (from?: string, to?: string) =>
       request<DailyData[]>('GET', `/analytics/daily${from ? `?from=${from}&to=${to}` : ''}`),
     taxReport: (year?: number) => request<TaxReport>('GET', `/analytics/tax-report${year ? `?year=${year}` : ''}`),
+    deep: (month?: string) => request<DeepReport>('GET', `/analytics/deep${month ? `?month=${month}` : ''}`),
   },
 
   // AI
@@ -481,6 +482,52 @@ export interface AnalyticsSummary {
   upcomingBillsCount?: number;
   upcomingBillsTotal?: number;
   currency: string;
+}
+
+export interface DeepInsight {
+  id: string;
+  tone: 'warn' | 'good' | 'info';
+  title: string;
+  body: string;
+  action?: { label: string; href: string };
+}
+
+export interface DeepReport {
+  month: string;
+  previousMonth: string;
+  currency: string;
+  isCurrent: boolean;
+  fxMissing: string[];
+  headline: {
+    income: number; spent: number; net: number; savingsRate: number;
+    typicalSpend: number; typicalIncome: number; spendVsTypicalPct: number | null;
+    dailyAverage: number; transactionCount: number; projected: number;
+  };
+  insights: DeepInsight[];
+  monthly: { ym: string; income: number; expenses: number; net: number; count: number }[];
+  categories: {
+    id: string | null; name: string; color: string; icon: string | null;
+    current: number; previous: number; typical: number; delta: number; deltaPct: number | null;
+    share: number; count: number; series: number[];
+  }[];
+  pace: {
+    days: number; dayOfMonth: number; isCurrent: boolean;
+    focus: number[]; previous: number[]; typical: number[];
+    spentSoFar: number; typicalSoFar: number; typicalTotal: number; projected: number;
+  };
+  recurring: {
+    name: string; category: string | null; color: string | null; amount: number; average: number;
+    perYear: number; annualCost: number; occurrences: number; lastDate: string; lastSeenDays: number;
+    tracked: boolean; priceChange: number; possiblyCancelled: boolean;
+  }[];
+  merchants: { name: string; visits: number; total: number; averageTicket: number; lastDate: string; category: string | null; color: string | null; share: number }[];
+  heatmap: { date: string; amount: number; count: number; dow: number }[];
+  weekdays: { dow: number; average: number }[];
+  anomalies: { id: string; date: string; description: string; amount: number; category: string; color: string | null; usual: number; multiple: number }[];
+  smallPurchases: { threshold: number; count: number; total: number; previousCount: number; previousTotal: number };
+  income: { sources: { name: string; total: number; count: number; months: number; share: number }[]; monthlyAverage: number; stability: number };
+  budgets: { id: string; name: string; category: string | null; color: string | null; period: string; monthlyLimit: number; spent: number; projected: number; projectedPct: number }[];
+  uncategorized: { count: number; total: number };
 }
 
 export interface CategorySpending {

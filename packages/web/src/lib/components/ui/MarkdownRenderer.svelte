@@ -56,7 +56,7 @@
   }
 
   .markdown-body :global(strong) {
-    color: #FFFFFF;
+    color: var(--color-text-primary);
     font-weight: 600;
   }
 
@@ -125,14 +125,14 @@
     font-family: monospace;
     font-size: 0.85rem;
     padding: 2px 6px;
-    background: rgba(99, 102, 241, 0.12);
-    border: 1px solid rgba(99, 102, 241, 0.2);
+    background: color-mix(in srgb, var(--color-accent) 12%, transparent);
+    border: 1px solid color-mix(in srgb, var(--color-accent) 20%, transparent);
     color: var(--color-accent);
     border-radius: 4px;
   }
 
   .markdown-body :global(pre) {
-    background: #0D0D14;
+    background: var(--color-bg-elevated);
     border: 1px solid var(--color-border);
     border-radius: var(--radius);
     padding: 12px 14px;

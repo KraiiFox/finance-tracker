@@ -8,28 +8,19 @@
     loading?: boolean;
   }
   let { label, value, change, changeLabel, accent, loading = false }: Props = $props();
-
-  let displayValue = $state('0');
-  let animating = $state(false);
-
-  $effect(() => {
-    if (!loading && value) {
-      animating = true;
-      displayValue = value;
-      setTimeout(() => animating = false, 600);
-    }
-  });
 </script>
 
-<div class="stat-card" style={accent ? `border-color: ${accent}20;` : ''}>
-  {#if accent}
-    <div class="accent-line" style="background: {accent}"></div>
-  {/if}
-  <div class="stat-label">{label}</div>
+<div class="stat-card">
+  <div class="stat-label">
+    {#if accent}<span class="stat-dot" style="background: {accent}"></span>{/if}
+    {label}
+  </div>
   {#if loading}
-    <div class="skeleton" style="height: 32px; width: 140px;"></div>
+    <div class="skeleton" style="height: 28px; width: 60%;"></div>
   {:else}
-    <div class="stat-value" class:animating>{value}</div>
+    {#key value}
+      <div class="stat-value value-in">{value}</div>
+    {/key}
   {/if}
   {#if change !== undefined && !loading}
     <div class="stat-change" class:positive={change >= 0} class:negative={change < 0}>
@@ -40,71 +31,37 @@
           <polyline points="6 9 12 15 18 9" />
         {/if}
       </svg>
-      {Math.abs(change).toFixed(1)}% {changeLabel ?? 'vs last period'}
+      {Math.abs(change).toFixed(1)}% <span class="change-label">{changeLabel ?? 'vs last period'}</span>
     </div>
   {/if}
 </div>
 
 <style>
-  .stat-card {
-    background: var(--color-bg-card);
-    border: 1px solid var(--color-border);
-    border-radius: var(--radius-lg);
-    padding: 20px;
-    position: relative;
-    overflow: hidden;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    transition: border-color var(--transition), transform var(--transition);
-  }
-  .stat-card:hover { transform: translateY(-1px); border-color: var(--color-border-strong); }
-
-  .accent-line {
-    position: absolute;
-    top: 0;
-    left: 0;
-    right: 0;
-    height: 2px;
-  }
-
   .stat-label {
-    font-size: 0.786rem;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 0.821rem;
     font-weight: 500;
-    color: var(--color-text-muted);
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
+    color: var(--color-text-secondary);
   }
+  .stat-dot { width: 7px; height: 7px; border-radius: 2px; flex-shrink: 0; }
 
   .stat-value {
-    font-size: clamp(1.05rem, 4.5vw, 1.857rem);
-    font-weight: 700;
+    font-size: clamp(1.1rem, 4.5vw, 1.643rem);
+    font-weight: 600;
     color: var(--color-text-primary);
-    letter-spacing: -0.02em;
+    letter-spacing: -0.025em;
     line-height: 1.15;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
     min-width: 0;
+    font-variant-numeric: tabular-nums;
   }
 
-  .stat-value.animating {
-    animation: countUp 0.5s ease;
-  }
-
-  @keyframes countUp {
-    from { opacity: 0; transform: translateY(6px); }
-    to { opacity: 1; transform: translateY(0); }
-  }
-
-  .stat-change {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    font-size: 0.786rem;
-    font-weight: 500;
-  }
-
+  .stat-change { display: flex; align-items: center; gap: 4px; font-size: 0.786rem; font-weight: 500; }
   .stat-change.positive { color: var(--color-income); }
   .stat-change.negative { color: var(--color-expense); }
+  .change-label { color: var(--color-text-muted); font-weight: 400; }
 </style>

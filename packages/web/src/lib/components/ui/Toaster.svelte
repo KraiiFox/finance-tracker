@@ -124,7 +124,7 @@
       max-width: none;
       width: 100%;
       border-left-width: 3px;
-      border-radius: 16px;
+      border-radius: var(--radius-lg);
       box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5);
     }
   }

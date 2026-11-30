@@ -161,11 +161,11 @@
   }
 
   .pwa-prompt-card {
-    background: rgba(22, 22, 34, 0.94);
+    background: color-mix(in srgb, var(--color-bg-card) 94%, transparent);
     backdrop-filter: blur(16px);
     -webkit-backdrop-filter: blur(16px);
-    border: 1px solid var(--color-border-strong, rgba(255, 255, 255, 0.12));
-    border-radius: 16px;
+    border: 1px solid var(--color-border-strong, color-mix(in srgb, var(--color-text-primary) 12%, transparent));
+    border-radius: var(--radius-lg);
     padding: 14px 16px;
     box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
     display: flex;
@@ -229,12 +229,12 @@
 
   .pwa-close-btn:hover {
     color: var(--color-text-primary, #fff);
-    background: rgba(255, 255, 255, 0.08);
+    background: color-mix(in srgb, var(--color-text-primary) 8%, transparent);
   }
 
   .ios-guide-box {
-    background: var(--color-bg-elevated, rgba(255, 255, 255, 0.04));
-    border: 1px solid var(--color-border, rgba(255, 255, 255, 0.08));
+    background: var(--color-bg-elevated, color-mix(in srgb, var(--color-text-primary) 4%, transparent));
+    border: 1px solid var(--color-border, color-mix(in srgb, var(--color-text-primary) 8%, transparent));
     border-radius: 10px;
     padding: 10px 12px;
     display: flex;
@@ -255,7 +255,7 @@
     width: 20px;
     height: 20px;
     border-radius: 50%;
-    background: var(--color-accent, #6366f1);
+    background: var(--color-accent, var(--color-accent));
     color: #fff;
     font-size: 0.72rem;
     font-weight: 700;
@@ -269,7 +269,7 @@
     display: inline-block;
     vertical-align: middle;
     margin: 0 2px;
-    color: var(--color-accent, #6366f1);
+    color: var(--color-accent, var(--color-accent));
   }
 
   .pwa-prompt-actions {

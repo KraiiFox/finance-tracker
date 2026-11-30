@@ -215,6 +215,25 @@
   const hasActiveFilters = $derived(
     search || filterType || filterCategory || filterFrom || filterTo || minAmount || maxAmount || filterTags.length > 0 || sortBy !== 'date_desc' || datePreset !== 'all'
   );
+
+  // Group rows by day for the ledger view (date sorts only)
+  let grouped = $derived.by(() => {
+    if (!sortBy.startsWith('date')) return [{ key: '', label: '', rows: transactions }];
+    const out: { key: string; label: string; rows: typeof transactions }[] = [];
+    for (const tx of transactions) {
+      let g = out[out.length - 1];
+      if (!g || g.key !== tx.date) {
+        const d = new Date(tx.date + 'T00:00:00');
+        const today = new Date(); today.setHours(0, 0, 0, 0);
+        const diff = Math.round((today.getTime() - d.getTime()) / 86400000);
+        const label = diff === 0 ? 'Today' : diff === 1 ? 'Yesterday'
+          : d.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: d.getFullYear() === today.getFullYear() ? undefined : 'numeric' });
+        out.push((g = { key: tx.date, label, rows: [] }));
+      }
+      g.rows.push(tx);
+    }
+    return out;
+  });
 </script>
 
 
@@ -223,18 +242,18 @@
   <div class="page-header">
     <div class="page-title">
       <h1>Transactions</h1>
-      <p>{pagination.total} total transactions found</p>
+      <p>{pagination.total.toLocaleString()} {pagination.total === 1 ? 'entry' : 'entries'}{hasActiveFilters ? ' matching your filters' : ' in your ledger'}</p>
     </div>
     <div class="page-actions">
       <button class="btn btn-primary" onclick={openAdd}>
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
-        Add Transaction
+        New transaction
       </button>
     </div>
   </div>
 
   <!-- Primary Filters Bar -->
-  <div class="filters-bar card card-sm">
+  <div class="tx-toolbar filters-bar">
     <div class="input-wrapper filter-search">
       <svg class="input-icon-left" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" /></svg>
       <input class="form-input has-icon-left" placeholder="Search description, notes..." bind:value={search} oninput={onSearchInput} />
@@ -287,14 +306,14 @@
       onclick={() => showAdvancedFilters = !showAdvancedFilters}
       title="Toggle Advanced Filters"
     >
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3" /></svg>
-      Filter
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="4" y1="6" x2="20" y2="6"/><line x1="7" y1="12" x2="17" y2="12"/><line x1="10" y1="18" x2="14" y2="18"/></svg>
+      More filters
     </button>
   </div>
 
   <!-- Advanced Filters Drawer -->
   {#if showAdvancedFilters}
-    <div class="card card-sm animate-fade-in" style="background:var(--color-bg-elevated);margin-top:-12px;margin-bottom:16px;">
+    <div class="well adv-filters">
       <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(180px, 1fr));gap:14px;align-items:end;">
         <div class="form-group">
           <label class="form-label" for="filter-from">From Date</label>
@@ -323,7 +342,7 @@
   <!-- Active Filter Badges Bar -->
   {#if hasActiveFilters}
     <div class="active-filters-bar">
-      <span class="text-xs text-muted font-medium">ACTIVE FILTERS:</span>
+      <span class="af-label">Filtered by</span>
       {#if search}<span class="badge badge-default">Search: "{search}"</span>{/if}
       {#if filterType}<span class="badge badge-default">Type: {filterType}</span>{/if}
       {#if filterCategory}
@@ -336,13 +355,13 @@
       {#if sortBy !== 'date_desc'}<span class="badge badge-default">Sort: {sortBy}</span>{/if}
 
       <button type="button" class="btn btn-ghost btn-xs text-expense" onclick={resetAllFilters}>
-        Clear All Filters
+        Clear all
       </button>
     </div>
   {/if}
 
   <!-- Transactions Table -->
-  <div class="card" style="padding:0;">
+  <div class="tx-sheet">
     {#if loading}
       <div style="display:flex;align-items:center;justify-content:center;padding:48px;">
         <LoadingSpinner size={28} />
@@ -357,85 +376,86 @@
         </button>
       </div>
     {:else}
-      <div class="table-wrapper desktop-table-wrapper" style="border:none;">
-        <table>
+      <div class="table-wrapper desktop-table-wrapper">
+        <table class="ledger-table">
           <thead>
             <tr>
-              <th>Date</th>
-              <th>Description</th>
+              <th style="width:42%">Description</th>
               <th>Category</th>
-              <th>Type</th>
+              <th>Account</th>
               <th style="text-align:right;">Amount</th>
-              <th style="text-align:right;">Actions</th>
+              <th style="width:76px;"><span class="sr-only">Actions</span></th>
             </tr>
           </thead>
-          <tbody>
-            {#each transactions as tx}
-              {@const convertedInfo = formatAmountWithConversion(tx.amount, tx.currency)}
-              <tr>
-                <td class="text-muted text-sm" style="white-space:nowrap;">{tx.date}</td>
-                <td>
-                  <div class="truncate font-medium" style="max-width:280px;color:var(--color-text-primary);">{tx.description}</div>
-                  {#if tx.notes}
-                    <div class="text-xs text-muted truncate" style="max-width:280px;">{tx.notes}</div>
-                  {/if}
-                  {#if tx.tags.length > 0}
-                    <div style="display:flex;gap:4px;margin-top:4px;flex-wrap:wrap;">
-                      {#each tx.tags as tag}
-                        <button type="button" class="badge badge-default" style="cursor:pointer;" onclick={() => { filterTags = filterTags.includes(tag) ? filterTags.filter(t => t !== tag) : [...filterTags, tag]; }}>
-                          {tag}
-                        </button>
-                      {/each}
+          {#each grouped as group (group.key)}
+            <tbody class="tx-group">
+              {#if group.label}
+                <tr class="day-row">
+                  <th colspan="5" scope="rowgroup">
+                    <span class="day-label">{group.label}</span>
+                    <span class="day-date">{group.key}</span>
+                  </th>
+                </tr>
+              {/if}
+              {#each group.rows as tx (tx.id)}
+                {@const convertedInfo = formatAmountWithConversion(tx.amount, tx.currency)}
+                {@const catObj = categories.find(c => c.id === tx.categoryId)}
+                <tr class="tx-row">
+                  <td>
+                    <div class="tx-desc-cell">
+                      <span class="tx-avatar" style="--c:{tx.categoryColor ?? 'var(--color-text-muted)'}">
+                        {#if catObj && categoryIconEmoji(catObj.icon)}{categoryIconEmoji(catObj.icon)}{:else}{(tx.description || '?').trim()[0]?.toUpperCase()}{/if}
+                      </span>
+                      <div class="min-w-0">
+                        <div class="tx-desc truncate">{tx.description}</div>
+                        {#if tx.notes || tx.tags.length > 0}
+                          <div class="tx-meta">
+                            {#if tx.notes}<span class="truncate tx-notes">{tx.notes}</span>{/if}
+                            {#each tx.tags as tag}
+                              <button type="button" class="tag-chip" class:on={filterTags.includes(tag)} onclick={() => { filterTags = filterTags.includes(tag) ? filterTags.filter(t => t !== tag) : [...filterTags, tag]; }}>#{tag}</button>
+                            {/each}
+                          </div>
+                        {/if}
+                      </div>
                     </div>
-                  {/if}
-                </td>
-                <td>
-                  {#if tx.categoryName}
-                    {@const catObj = categories.find(c => c.id === tx.categoryId)}
-                    <span class="badge badge-default" style="border-color:{tx.categoryColor || '#6366F1'}40;background:{tx.categoryColor || '#6366F1'}15;color:var(--color-text-primary);">
-                      {#if catObj && categoryIconEmoji(catObj.icon)}
-                        <span style="margin-right:4px;font-size:0.9em;">{categoryIconEmoji(catObj.icon)}</span>
-                      {:else}
-                        <span class="color-dot" style="background:{tx.categoryColor ?? '#6366F1'};width:6px;height:6px;"></span>
-                      {/if}
-                      {tx.categoryName}
-                    </span>
-                  {:else}
-                    <span class="text-muted text-xs">—</span>
-                  {/if}
-                  {#if tx.paymentMethodName}
-                    <span class="badge badge-default" style="border-color:{tx.paymentMethodColor || '#6366F1'}40;background:{tx.paymentMethodColor || '#6366F1'}15;color:var(--color-text-primary);margin-left:4px;display:inline-flex;align-items:center;gap:4px;">
-                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="1" y="4" width="22" height="16" rx="2" ry="2" /><line x1="1" y1="10" x2="23" y2="10" /></svg>
-                      {tx.paymentMethodName}
-                    </span>
-                  {/if}
-                </td>
-                <td>
-                  <span class="badge {tx.type === 'income' ? 'badge-income' : 'badge-expense'}">
-                    {tx.type}
-                  </span>
-                </td>
-                <td style="text-align:right;font-weight:600;" class={tx.type === 'income' ? 'text-income' : ''}>
-                  <div>{tx.type === 'income' ? '+' : '-'}{convertedInfo.formatted}</div>
-                  {#if convertedInfo.isConverted}
-                    <div class="text-xs text-muted font-normal" style="font-size:0.714rem;" title="Native logged amount">
-                      ({tx.type === 'income' ? '+' : '-'}{convertedInfo.nativeFormatted})
+                  </td>
+                  <td>
+                    {#if tx.categoryName}
+                      <span class="cat-cell"><span class="cat-swatch" style="background:{tx.categoryColor ?? 'var(--color-text-muted)'}"></span>{tx.categoryName}</span>
+                    {:else}
+                      <span class="text-muted">Uncategorized</span>
+                    {/if}
+                  </td>
+                  <td>
+                    {#if tx.paymentMethodName}
+                      <span class="acct-cell">
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="1" y="4" width="22" height="16" rx="2" ry="2" /><line x1="1" y1="10" x2="23" y2="10" /></svg>
+                        {tx.paymentMethodName}
+                      </span>
+                    {:else}
+                      <span class="text-muted">—</span>
+                    {/if}
+                  </td>
+                  <td class="amt-cell" class:in={tx.type === 'income'}>
+                    <div>{tx.type === 'income' ? '+' : '−'}{convertedInfo.formatted}</div>
+                    {#if convertedInfo.isConverted}
+                      <div class="amt-native" title="Native logged amount">{tx.type === 'income' ? '+' : '−'}{convertedInfo.nativeFormatted}</div>
+                    {/if}
+                  </td>
+                  <td>
+                    <div class="row-actions">
+                      <button class="icon-act" onclick={() => openEdit(tx)} title="Edit" aria-label="Edit transaction">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+                      </button>
+                      <button class="icon-act danger" onclick={() => { deletingId = tx.id; showDeleteModal = true; }} title="Delete" aria-label="Delete transaction">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></svg>
+                      </button>
                     </div>
-                  {/if}
-                </td>
-                <td style="text-align:right;">
-                  <div style="display:flex;justify-content:flex-end;gap:4px;">
-                    <button class="btn btn-ghost btn-icon-sm" onclick={() => openEdit(tx)} title="Edit">
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" /><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" /></svg>
-                    </button>
-                    <button class="btn btn-ghost btn-icon-sm text-expense" onclick={() => { deletingId = tx.id; showDeleteModal = true; }} title="Delete">
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></svg>
-                    </button>
-                  </div>
-                </td>
-              </tr>
-            {/each}
-          </tbody>
+                  </td>
+                </tr>
+              {/each}
+            </tbody>
+          {/each}
         </table>
       </div>
 
@@ -456,8 +476,8 @@
             {/snippet}
             <div class="mobile-tx-card">
               <div class="mobile-tx-main">
-                <div class="mobile-cat-pill" style="background:{tx.categoryColor ?? '#6366F1'}18;">
-                  <span class="color-dot" style="background:{tx.categoryColor ?? '#6366F1'};"></span>
+                <div class="mobile-cat-pill" style="background:color-mix(in srgb, {tx.categoryColor ?? 'var(--color-accent)'} 9%, transparent);">
+                  <span class="color-dot" style="background:{tx.categoryColor ?? 'var(--color-accent)'};"></span>
                 </div>
                 <div class="mobile-tx-details min-w-0">
                   <div class="mobile-tx-title truncate">{tx.description}</div>
@@ -483,7 +503,7 @@
               </div>
 
               <div class="mobile-tx-right">
-                <div class="mobile-tx-amount {tx.type === 'income' ? 'text-income' : 'text-expense'}">
+                <div class="mobile-tx-amount {tx.type === 'income' ? 'text-income' : ''}">
                   {tx.type === 'income' ? '+' : '-'}{convertedInfo.formatted}
                 </div>
               </div>
@@ -576,113 +596,147 @@
 </Modal>
 
 <style>
-  .desktop-table-wrapper { display: block; }
+  /* Toolbar — a single quiet line of controls, no container */
+  .tx-toolbar { gap: 8px; }
+  .tx-toolbar :global(.filter-search) { flex: 1 1 280px; }
+  .tx-toolbar :global(.filter-search .form-input) { background: var(--color-bg-card); border-color: transparent; box-shadow: var(--shadow-xs); border-radius: 999px; height: 40px; }
+  .tx-toolbar :global(.filter-search .form-input:focus) { background: var(--color-bg-card); border-color: var(--color-accent); box-shadow: var(--ring); }
+  .tx-toolbar :global(.filter-select) {
+    width: auto;
+    max-width: 190px;
+    height: 40px;
+    font-size: 0.893rem;
+    font-weight: 700;
+    border-radius: 999px;
+    padding-left: 16px;
+    box-shadow: var(--shadow-xs);
+    border-color: transparent;
+    color: var(--color-text-secondary);
+  }
+  .tx-toolbar :global(.filter-select:hover) { color: var(--color-text-primary); border-color: var(--color-border-strong); }
+  .tx-toolbar :global(.filter-btn) { height: 40px; border-radius: 999px; font-size: 0.893rem; border-color: transparent; }
+  .tx-toolbar :global(.filter-btn.active) { background: var(--color-primary); color: var(--color-on-primary); border-color: var(--color-primary); }
+
+  .adv-filters { margin-top: -24px; animation: dropIn 0.28s var(--ease-out) both; transform-origin: top; }
+  @keyframes dropIn { from { opacity: 0; transform: translateY(-6px) scaleY(0.98); } to { opacity: 1; transform: none; } }
+
+  :global(.active-filters-bar) {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: -24px;
+  }
+  .af-label { font-size: 0.786rem; color: var(--color-text-muted); margin-right: 2px; }
+
+  .tx-sheet { background: var(--color-bg-card); border-radius: var(--radius-panel); padding: 8px 24px 20px; box-shadow: var(--shadow-xs); }
+
+  /* Ledger table */
+  .ledger-table thead th { position: sticky; top: 0; background: var(--color-bg-card); z-index: 2; }
+  .day-row th {
+    padding: 22px 0 8px !important;
+    text-align: left;
+    background: transparent !important;
+    border-top: 0 !important;
+    border-bottom: 0 !important;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    font-size: 0.786rem;
+    font-weight: 800;
+    color: var(--color-text-muted);
+  }
+  .tx-group:first-of-type .day-row th { padding-top: 14px !important; }
+  .day-date { display: none; margin-left: 10px; font-weight: 400; font-size: 0.786rem; color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
+  .day-row:hover { background: none !important; }
+
+  .tx-row td { vertical-align: middle; }
+  .tx-row { animation: fadeIn 0.3s var(--ease-out) both; }
+  .tx-desc-cell { display: flex; align-items: center; gap: 12px; min-width: 0; }
+  .tx-avatar {
+    width: 42px; height: 42px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 0.964rem; font-weight: 800;
+    color: color-mix(in srgb, var(--c) 80%, var(--color-text-primary));
+    background: color-mix(in srgb, var(--c) 16%, var(--color-bg-card));
+    transition: transform 0.25s var(--ease-spring);
+  }
+  .tx-row:hover .tx-avatar { transform: scale(1.08) rotate(-6deg); }
+  .tx-row td { border-bottom: 0; }
+  .tx-desc { font-weight: 700; color: var(--color-text-primary); max-width: 420px; }
+  .tx-meta { display: flex; align-items: center; gap: 6px; margin-top: 2px; min-width: 0; flex-wrap: wrap; }
+  .tx-notes { font-size: 0.786rem; color: var(--color-text-muted); max-width: 260px; }
+  .tag-chip {
+    font-size: 0.75rem;
+    color: var(--color-text-muted);
+    padding: 0 2px;
+    border-radius: 4px;
+    transition: color var(--transition), background-color var(--transition);
+  }
+  .tag-chip:hover { color: var(--color-accent); background: var(--color-accent-subtle); }
+  .tag-chip.on { color: var(--color-accent); font-weight: 600; }
+
+  .cat-cell, .acct-cell { display: inline-flex; align-items: center; gap: 8px; font-size: 0.893rem; color: var(--color-text-secondary); white-space: nowrap; }
+  .acct-cell svg { color: var(--color-text-muted); }
+  .cat-swatch { width: 8px; height: 8px; border-radius: 2px; flex-shrink: 0; }
+
+  .amt-cell { text-align: right; font-weight: 800; font-size: 0.964rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .amt-cell.in { color: var(--color-income); }
+  .amt-native { font-size: 0.75rem; color: var(--color-text-muted); font-weight: 400; }
+
+  .row-actions { display: flex; justify-content: flex-end; gap: 2px; opacity: 0; transform: translateX(4px); transition: opacity 0.15s ease, transform 0.2s var(--ease-out); }
+  .tx-row:hover .row-actions, .tx-row:focus-within .row-actions { opacity: 1; transform: none; }
+  .icon-act {
+    width: 28px; height: 28px;
+    display: inline-flex; align-items: center; justify-content: center;
+    border-radius: 6px;
+    color: var(--color-text-muted);
+    transition: background-color var(--transition-fast), color var(--transition-fast), transform 90ms ease;
+  }
+  .icon-act:hover { background: var(--color-bg-active); color: var(--color-text-primary); }
+  .icon-act.danger:hover { background: var(--color-expense-subtle); color: var(--color-expense); }
+  .icon-act:active { transform: scale(0.9); }
+
+  .desktop-table-wrapper { display: block; overflow: visible; }
   .mobile-tx-cards { display: none; }
 
   @media (max-width: 768px) {
     .desktop-table-wrapper { display: none; }
-    .mobile-tx-cards {
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-      padding: 10px;
-    }
+    .adv-filters, :global(.active-filters-bar) { margin-top: -12px; }
+    .tx-toolbar :global(.filter-select) { max-width: none; }
+    .tx-sheet { padding: 6px 14px 14px; }
+    .mobile-tx-cards { display: flex; flex-direction: column; }
 
     .mobile-tx-card {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 12px;
-      padding: 12px 14px;
-      background: var(--color-bg-elevated);
-      border: 1px solid var(--color-border);
-      border-radius: var(--radius-lg);
-      transition: border-color var(--transition);
+      padding: 12px 0;
+      background: var(--color-bg-card);
     }
-
-    .mobile-tx-card:active {
-      border-color: var(--color-border-strong);
-      background: var(--color-bg-hover);
-    }
-
-    .mobile-tx-main {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      flex: 1;
-      min-width: 0;
-    }
-
-    .mobile-cat-pill {
-      width: 36px;
-      height: 36px;
-      border-radius: 50%;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      flex-shrink: 0;
-    }
-
-    .mobile-tx-details {
-      display: flex;
-      flex-direction: column;
-      gap: 2px;
-    }
-
-    .mobile-tx-title {
-      font-size: 0.929rem;
-      font-weight: 600;
-      color: var(--color-text-primary);
-    }
-
-    .mobile-tx-sub {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      font-size: 0.786rem;
-      color: var(--color-text-muted);
-    }
-
-    .mobile-tx-tags {
-      display: flex;
-      gap: 4px;
-      flex-wrap: wrap;
-      margin-top: 4px;
-    }
-
-    .mobile-tx-right {
-      display: flex;
-      flex-direction: column;
-      align-items: flex-end;
-      gap: 6px;
-      flex-shrink: 0;
-    }
-
-    .mobile-tx-amount {
-      font-size: 0.96rem;
-      font-weight: 700;
-    }
+    .mobile-tx-card:active { background: var(--color-bg-hover); }
+    .mobile-tx-main { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; }
+    .mobile-cat-pill { width: 34px; height: 34px; border-radius: 50%; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+    .mobile-tx-tags :global(.badge) { height: 18px; padding: 0 5px; font-size: 0.714rem; box-shadow: none; background: transparent; color: var(--color-text-muted); }
+    .mobile-tx-tags :global(.badge)::before { content: '#'; }
+    .mobile-tx-details { display: flex; flex-direction: column; gap: 2px; }
+    .mobile-tx-title { font-size: 0.964rem; font-weight: 500; color: var(--color-text-primary); }
+    .mobile-tx-sub { display: flex; align-items: center; gap: 6px; font-size: 0.786rem; color: var(--color-text-muted); }
+    .mobile-tx-tags { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 4px; }
+    .mobile-tx-right { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; flex-shrink: 0; }
+    .mobile-tx-amount { font-size: 0.964rem; font-weight: 500; font-variant-numeric: tabular-nums; }
 
     .sw-action {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      gap: 3px;
-      width: 76px;
-      border: none;
-      cursor: pointer;
-      color: #fff;
-      font-size: 0.72rem;
-      font-weight: 600;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      gap: 3px; width: 76px; border: none; cursor: pointer; color: #fff;
+      font-size: 0.72rem; font-weight: 600;
       -webkit-tap-highlight-color: transparent;
-      transition: filter 150ms var(--ease-ios);
     }
-
-    .sw-action:active { filter: brightness(1.15); }
-
-    .sw-edit { background: #34d399; border-radius: 14px 0 0 0; }
-    .sw-delete { background: #f87171; border-radius: 0 14px 0 0; }
+    .sw-action:active { filter: brightness(1.1); }
+    .sw-edit { background: var(--color-text-secondary); }
+    .sw-delete { background: var(--color-expense); }
   }
 
   .pagination-bar {
@@ -691,43 +745,15 @@
     justify-content: space-between;
     flex-wrap: wrap;
     gap: 12px;
-    padding: 16px 20px;
+    padding: 16px 0 0;
+    margin-top: 4px;
     border-top: 1px solid var(--color-border);
   }
-
-  .pagination-info {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-  }
-
-  .pagination-per-page {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-  }
-
-  .pagination-size {
-    width: auto;
-    min-width: 72px;
-    padding: 4px 8px;
-  }
-
-  .pagination-nav {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    flex-wrap: wrap;
-  }
-
-  .pagination-ellipsis {
-    padding: 0 4px;
-    color: var(--color-text-muted);
-  }
-
-  @media (max-width: 640px) {
-    .pagination-bar {
-      justify-content: center;
-    }
-  }
+  .pagination-info { display: flex; align-items: center; gap: 16px; }
+  .pagination-per-page { display: inline-flex; align-items: center; gap: 8px; }
+  .pagination-size { width: auto; min-width: 72px; height: 30px; padding: 0 28px 0 10px; }
+  .pagination-nav { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+  .pagination-nav :global(.btn-sm) { min-width: 30px; }
+  .pagination-ellipsis { padding: 0 4px; color: var(--color-text-muted); }
+  @media (max-width: 640px) { .pagination-bar { justify-content: center; } }
 </style>

@@ -7,9 +7,10 @@
     onSuccess?: () => void;
     initialDate?: string;
     initialTab?: 'transaction' | 'bill';
+    initialType?: 'expense' | 'income';
   }
 
-  let { open, onclose, onSuccess, initialDate, initialTab }: Props = $props();
+  let { open, onclose, onSuccess, initialDate, initialTab, initialType }: Props = $props();
 </script>
 
 <TransactionModal
@@ -18,4 +19,5 @@
   {onSuccess}
   {initialDate}
   {initialTab}
+  {initialType}
 />

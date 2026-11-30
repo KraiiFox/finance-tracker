@@ -91,33 +91,33 @@
     <svg viewBox="0 0 {width} {height}" class="chart-svg" preserveAspectRatio="none">
       <defs>
         <linearGradient id="incomeAreaGrad" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stop-color="#10B981" stop-opacity="0.35" />
-          <stop offset="100%" stop-color="#10B981" stop-opacity="0.0" />
+          <stop offset="0%" stop-color="var(--color-income)" stop-opacity="0.35" />
+          <stop offset="100%" stop-color="var(--color-income)" stop-opacity="0.0" />
         </linearGradient>
         <linearGradient id="expenseAreaGrad" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stop-color="#EF4444" stop-opacity="0.35" />
-          <stop offset="100%" stop-color="#EF4444" stop-opacity="0.0" />
+          <stop offset="0%" stop-color="var(--color-expense)" stop-opacity="0.35" />
+          <stop offset="100%" stop-color="var(--color-expense)" stop-opacity="0.0" />
         </linearGradient>
       </defs>
 
       <!-- Horizontal Grid Lines -->
       {#each [0, 0.25, 0.5, 0.75, 1] as ratio}
         {@const y = getY(maxVal * ratio)}
-        <line x1={padding.left} y1={y} x2={width - padding.right} y2={y} stroke="rgba(255, 255, 255, 0.04)" stroke-dasharray="3 3" />
+        <line x1={padding.left} y1={y} x2={width - padding.right} y2={y} stroke="color-mix(in srgb, var(--color-text-primary) 4%, transparent)" stroke-dasharray="3 3" />
       {/each}
 
       <!-- Income Filled Area & Line -->
       <path d={incomeArea} fill="url(#incomeAreaGrad)" />
-      <path d={incomePath} fill="none" stroke="#10B981" stroke-width="2.5" stroke-linejoin="round" />
+      <path d={incomePath} fill="none" stroke="var(--color-income)" stroke-width="2.5" stroke-linejoin="round" />
 
       <!-- Expense Filled Area & Line -->
       <path d={expenseArea} fill="url(#expenseAreaGrad)" />
-      <path d={expensePath} fill="none" stroke="#EF4444" stroke-width="2.5" stroke-linejoin="round" />
+      <path d={expensePath} fill="none" stroke="var(--color-expense)" stroke-width="2.5" stroke-linejoin="round" />
 
       <!-- Hover Data Points & Vertical Guide Line -->
       {#if activeIndex !== null}
         {@const x = getX(activeIndex)}
-        <line x1={x} y1={padding.top} x2={x} y2={height - padding.bottom} stroke="rgba(255, 255, 255, 0.25)" stroke-dasharray="2 2" />
+        <line x1={x} y1={padding.top} x2={x} y2={height - padding.bottom} stroke="color-mix(in srgb, var(--color-text-primary) 25%, transparent)" stroke-dasharray="2 2" />
       {/if}
 
       {#each data as d, i}
@@ -142,8 +142,8 @@
           cx={cx}
           cy={cyInc}
           r={activeIndex === i ? 6 : 4}
-          fill="#10B981"
-          stroke="#181825"
+          fill="var(--color-income)"
+          style:stroke="var(--color-bg-card)"
           stroke-width="2"
         />
 
@@ -152,8 +152,8 @@
           cx={cx}
           cy={cyExp}
           r={activeIndex === i ? 6 : 4}
-          fill="#EF4444"
-          stroke="#181825"
+          fill="var(--color-expense)"
+          style:stroke="var(--color-bg-card)"
           stroke-width="2"
         />
       {/each}
@@ -164,7 +164,7 @@
           x={getX(i)}
           y={height - 8}
           text-anchor="middle"
-          fill="rgba(255, 255, 255, 0.45)"
+          fill="color-mix(in srgb, var(--color-text-primary) 45%, transparent)"
           font-size="11"
         >
           {d.label}
@@ -188,9 +188,9 @@
     justify-content: space-between;
     min-height: 24px;
     padding: 6px 12px;
-    background: rgba(255, 255, 255, 0.03);
+    background: color-mix(in srgb, var(--color-text-primary) 3%, transparent);
     border-radius: 6px;
-    border: 1px solid rgba(255, 255, 255, 0.05);
+    border: 1px solid color-mix(in srgb, var(--color-text-primary) 5%, transparent);
   }
 
   .tooltip-values {
@@ -214,7 +214,7 @@
     cursor: pointer;
   }
 
-  .text-income { color: #10B981; }
-  .text-expense { color: #EF4444; }
-  .text-accent { color: #6366F1; }
+  .text-income { color: var(--color-income); }
+  .text-expense { color: var(--color-expense); }
+  .text-accent { color: var(--color-accent); }
 </style>

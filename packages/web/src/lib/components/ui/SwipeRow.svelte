@@ -117,8 +117,8 @@
   .sw-row {
     position: relative;
     overflow: hidden;
-    border-radius: 16px;
-    background: var(--color-bg-elevated);
+    border-radius: 0;
+    background: var(--color-bg-card);
   }
 
   .sw-actions {
@@ -134,9 +134,9 @@
     position: relative;
     z-index: 1;
     width: 100%;
-    background: var(--color-bg-elevated);
-    border: 1px solid var(--color-border);
-    border-radius: 16px;
+    background: var(--color-bg-card);
+    border: 0;
+    border-radius: 0;
     will-change: transform;
     -webkit-tap-highlight-color: transparent;
     touch-action: pan-y;

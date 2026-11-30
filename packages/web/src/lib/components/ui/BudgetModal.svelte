@@ -198,7 +198,7 @@
         disabled={saving || !amount || !name.trim()}
       >
         {#if saving}
-          <LoadingSpinner size={16} color="#ffffff" />
+          <LoadingSpinner size={16} color="currentColor" />
         {:else}
           {isEditing ? 'Save Changes' : 'Create Budget Goal'}
         {/if}
@@ -216,10 +216,10 @@
 
   .period-tabs-container {
     display: flex;
-    background: rgba(255, 255, 255, 0.05);
+    background: color-mix(in srgb, var(--color-text-primary) 5%, transparent);
     padding: 4px;
-    border-radius: 12px;
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: var(--radius-lg);
+    border: 1px solid color-mix(in srgb, var(--color-text-primary) 8%, transparent);
     gap: 4px;
   }
 
@@ -240,9 +240,9 @@
   }
 
   .period-tab.active {
-    background: var(--color-accent, #6366F1);
-    color: #FFFFFF;
-    box-shadow: 0 2px 8px rgba(99, 102, 241, 0.35);
+    background: var(--color-bg-card);
+    color: var(--color-text-primary);
+    box-shadow: var(--shadow-sm), 0 0 0 1px var(--color-border);
   }
 
   .amount-hero {
@@ -278,7 +278,7 @@
   }
 
   .amount-input::placeholder {
-    color: rgba(255, 255, 255, 0.15);
+    color: color-mix(in srgb, var(--color-text-primary) 15%, transparent);
   }
 
   .hero-sublabel {

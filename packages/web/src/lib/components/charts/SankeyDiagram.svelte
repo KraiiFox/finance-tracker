@@ -1,4 +1,5 @@
 <script lang="ts">
+  const css = (v: string) => typeof document === 'undefined' ? '#888' : getComputedStyle(document.documentElement).getPropertyValue(v).trim();
   import { sankey, sankeyLinkHorizontal } from 'd3-sankey';
   import { fade } from 'svelte/transition';
   import { formatCurrency } from '$lib/stores';
@@ -81,7 +82,7 @@
         nodes.push({
           id: `src-${idx}`,
           name: s.name,
-          color: s.color || '#10B981',
+          color: s.color || css('--color-income'),
           amount: s.amount,
           type: 'source',
           percentage: s.percentage,
@@ -92,7 +93,7 @@
       nodes.push({
         id: 'pool',
         name: 'Total Income',
-        color: '#6366F1',
+        color: css('--color-accent'),
         amount: data.totalIncome,
         type: 'pool',
         percentage: 100,
@@ -104,7 +105,7 @@
             source: idx,
             target: poolIndex,
             value: s.amount,
-            color: s.color || '#10B981',
+            color: s.color || css('--color-income'),
             name: `${s.name} → Total Income`,
             key: `src-${idx}-pool`,
           });
@@ -116,7 +117,7 @@
         nodes.push({
           id: `dst-${idx}`,
           name: d.name,
-          color: d.color || '#EF4444',
+          color: d.color || css('--color-expense'),
           amount: d.amount,
           type: 'category',
           percentage: d.percentage,
@@ -127,7 +128,7 @@
             source: poolIndex,
             target: destOffset + idx,
             value: d.amount,
-            color: d.color || '#EF4444',
+            color: d.color || css('--color-expense'),
             name: `Total Income → ${d.name}`,
             key: `pool-dst-${idx}`,
           });
@@ -144,7 +145,7 @@
         nodes.push({
           id: `cat-${targetCat.name}`,
           name: targetCat.name,
-          color: targetCat.color || '#EF4444',
+          color: targetCat.color || css('--color-expense'),
           amount: targetCat.amount,
           type: 'category',
           percentage: targetCat.percentage,
@@ -160,7 +161,7 @@
               nodes.push({
                 id: `tx-${tx.id}`,
                 name: txDesc,
-                color: targetCat.color || '#EF4444',
+                color: targetCat.color || css('--color-expense'),
                 amount: tx.amount,
                 type: 'transaction',
                 percentage: targetCat.amount > 0 ? Math.round((tx.amount / targetCat.amount) * 100) : 0,
@@ -171,7 +172,7 @@
                 source: catIdx,
                 target: txIndex,
                 value: tx.amount,
-                color: targetCat.color || '#EF4444',
+                color: targetCat.color || css('--color-expense'),
                 name: `${targetCat.name} → ${txDesc}`,
                 key: `cat-tx-${tx.id}`,
               });
@@ -302,9 +303,9 @@
     const style = document.createElementNS('http://www.w3.org/2000/svg', 'style');
     style.textContent = `
       text { font-family: Inter, -apple-system, sans-serif; }
-      .lbl-title { fill: #F0F0F8; font-size: 11px; font-weight: 500; }
-      .lbl-val { fill: #8888A0; font-size: 10px; font-family: monospace; }
-      .lbl-pool { fill: #6366F1; font-size: 12px; font-weight: 600; }
+      .lbl-title { fill: ${css('--color-text-primary')}; font-size: 11px; font-weight: 500; }
+      .lbl-val { fill: ${css('--color-text-secondary')}; font-size: 10px; font-variant-numeric: tabular-nums; }
+      .lbl-pool { fill: ${css('--color-accent')}; font-size: 12px; font-weight: 600; }
     `;
     defs.appendChild(style);
     clone.insertBefore(defs, clone.firstChild);
@@ -320,7 +321,7 @@
       canvas.height = height * 2;
       const ctx = canvas.getContext('2d');
       if (ctx) {
-        ctx.fillStyle = '#13131C';
+        ctx.fillStyle = css('--color-bg-card');
         ctx.fillRect(0, 0, canvas.width, canvas.height);
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
 
@@ -705,8 +706,8 @@
     position: absolute;
     pointer-events: none;
     z-index: 50;
-    background: #13131C;
-    border: 1px solid #1E1E2E;
+    background: var(--color-bg-card);
+    border: 1px solid var(--color-border);
     border-radius: var(--radius-sm);
     padding: 8px 12px;
     box-shadow: var(--shadow-lg);
@@ -731,25 +732,25 @@
   .tooltip-title {
     font-size: 0.786rem;
     font-weight: 600;
-    color: #F0F0F8;
+    color: var(--color-text-primary);
   }
 
   .tooltip-value {
     font-size: 0.84rem;
     font-weight: 700;
-    color: #F0F0F8;
+    color: var(--color-text-primary);
   }
 
   .tooltip-pct {
     font-size: 0.75rem;
     font-weight: 400;
-    color: #8888A0;
+    color: var(--color-text-secondary);
     margin-left: 4px;
   }
 
   .tooltip-sub {
     font-size: 0.72rem;
-    color: #8888A0;
+    color: var(--color-text-secondary);
     margin-top: 2px;
   }
 

@@ -16,6 +16,7 @@
     billToEdit?: RecurringBill | null;
     initialDate?: string;
     initialTab?: 'transaction' | 'bill';
+    initialType?: 'expense' | 'income';
   }
 
   let {
@@ -25,7 +26,8 @@
     transactionToEdit = null,
     billToEdit = null,
     initialDate,
-    initialTab = 'transaction'
+    initialTab = 'transaction',
+    initialType = 'expense'
   }: Props = $props();
 
   let activeTab = $state<'transaction' | 'bill'>('transaction');
@@ -104,7 +106,7 @@
       } else {
         // Reset form for creation
         activeTab = initialTab;
-        type = 'expense';
+        type = initialType;
         amount = '';
         description = '';
         date = initialDate || new Date().toISOString().slice(0, 10);
@@ -407,7 +409,7 @@
         disabled={saving || !amount || !description.trim()}
       >
         {#if saving}
-          <LoadingSpinner size={16} color="#ffffff" />
+          <LoadingSpinner size={16} color="currentColor" />
         {:else}
           {isEditing ? 'Save Changes' : (activeTab === 'transaction' ? 'Save Transaction' : 'Save Recurring Bill')}
         {/if}
@@ -425,10 +427,10 @@
 
   .mode-tabs {
     display: flex;
-    background: rgba(255, 255, 255, 0.05);
+    background: color-mix(in srgb, var(--color-text-primary) 5%, transparent);
     padding: 4px;
-    border-radius: 12px;
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: var(--radius-lg);
+    border: 1px solid color-mix(in srgb, var(--color-text-primary) 8%, transparent);
     gap: 4px;
   }
 
@@ -450,17 +452,17 @@
   }
 
   .mode-tab.active {
-    background: var(--color-accent, #6366F1);
-    color: #FFFFFF;
-    box-shadow: 0 2px 8px rgba(99, 102, 241, 0.35);
+    background: var(--color-bg-card);
+    color: var(--color-text-primary);
+    box-shadow: var(--shadow-sm), 0 0 0 1px var(--color-border);
   }
 
   .type-toggle {
     display: flex;
-    background: rgba(255, 255, 255, 0.05);
+    background: color-mix(in srgb, var(--color-text-primary) 5%, transparent);
     padding: 4px;
-    border-radius: 12px;
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: var(--radius-lg);
+    border: 1px solid color-mix(in srgb, var(--color-text-primary) 8%, transparent);
     gap: 4px;
   }
 
@@ -478,22 +480,22 @@
   }
 
   .type-btn.expense.active {
-    background: #EF4444;
-    color: #FFFFFF;
-    box-shadow: 0 2px 8px rgba(239, 68, 68, 0.35);
+    background: var(--color-bg-card);
+    color: var(--color-expense);
+    box-shadow: var(--shadow-sm), 0 0 0 1px var(--color-border);
   }
 
   .type-btn.income.active {
-    background: #10B981;
-    color: #FFFFFF;
-    box-shadow: 0 2px 8px rgba(16, 185, 129, 0.35);
+    background: var(--color-bg-card);
+    color: var(--color-income);
+    box-shadow: var(--shadow-sm), 0 0 0 1px var(--color-border);
   }
 
   .amount-hero {
     display: flex;
     align-items: center;
     justify-content: center;
-    background: rgba(0, 0, 0, 0.25);
+    background: var(--color-bg-elevated);
     border: 1px solid var(--color-border);
     border-radius: var(--radius-lg);
     padding: 12px 16px;
@@ -503,7 +505,7 @@
   .currency-selector-group {
     display: flex;
     align-items: center;
-    background: rgba(255, 255, 255, 0.08);
+    background: color-mix(in srgb, var(--color-text-primary) 8%, transparent);
     border: 1px solid var(--color-border-strong);
     border-radius: 10px;
     padding: 3px 6px;
@@ -514,7 +516,7 @@
 
   .currency-selector-group:focus-within,
   .currency-selector-group:hover {
-    background: rgba(255, 255, 255, 0.14);
+    background: color-mix(in srgb, var(--color-text-primary) 14%, transparent);
     border-color: var(--color-accent);
   }
 
@@ -542,8 +544,8 @@
   }
 
   .currency-dropdown option {
-    background: #181824;
-    color: #FFFFFF;
+    background: var(--color-bg-card);
+    color: var(--color-text-primary);
   }
 
   .amount-input {
@@ -551,14 +553,16 @@
     background: transparent;
     border: none;
     outline: none;
-    font-size: 2rem;
-    font-weight: 700;
+    font-size: 2.6rem;
+    font-weight: 800;
+    letter-spacing: -0.04em;
+    font-variant-numeric: lining-nums tabular-nums;
     color: var(--color-text);
     text-align: center;
   }
 
   .amount-input::placeholder {
-    color: rgba(255, 255, 255, 0.15);
+    color: color-mix(in srgb, var(--color-text-primary) 15%, transparent);
   }
 
   .form-grid {
@@ -593,7 +597,7 @@
     justify-content: space-between;
     background: transparent;
     border: none;
-    color: #818CF8;
+    color: var(--color-accent);
     font-size: 0.812rem;
     font-weight: 500;
     cursor: pointer;

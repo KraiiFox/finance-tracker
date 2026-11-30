@@ -14,7 +14,7 @@
 
 {#if $auth.loading}
   <div style="display:flex;align-items:center;justify-content:center;height:100vh;background:var(--color-bg)">
-    <div style="width:32px;height:32px;background:var(--color-accent);border-radius:8px;animation:pulse 2s infinite;"></div>
+    <div style="width:28px;height:28px;background:var(--color-primary);border-radius:7px;animation:pulse 1.6s ease-in-out infinite;"></div>
   </div>
 {:else if $auth.user}
   <AppShell>

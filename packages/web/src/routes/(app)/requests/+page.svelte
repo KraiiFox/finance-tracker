@@ -164,9 +164,9 @@
   .stat-sub { font-size: 12px; color: var(--color-text-muted); }
   .card-title { font-size: 15px; margin: 0; }
   .mono { font-family: var(--font-mono, monospace); font-size: 12px; }
-  .tag { font-size: 11px; padding: 2px 6px; border-radius: 6px; background: var(--color-accent-muted, rgba(68,110,246,.15)); }
-  .tag-alt { background: rgba(255,152,0,.15); }
-  .bad { color: #ff5f57; font-weight: 600; }
+  .tag { font-size: 11px; padding: 2px 6px; border-radius: 6px; background: var(--color-accent-subtle); color: var(--color-accent); }
+  .tag-alt { background: var(--color-warning-subtle); color: var(--color-warning); }
+  .bad { color: var(--color-expense); font-weight: 600; }
   .status-tag { font-size: 12px; color: var(--color-text-muted); }
   .loading { display: flex; justify-content: center; padding: 60px 0; }
 </style>

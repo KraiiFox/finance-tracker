@@ -115,7 +115,7 @@
     gap: 5px;
     padding: 2px 8px 2px 9px;
     background: var(--color-accent-subtle);
-    border: 1px solid rgba(99, 102, 241, 0.3);
+    border: 1px solid color-mix(in srgb, var(--color-accent) 30%, transparent);
     border-radius: 100px;
     font-size: 0.786rem;
     font-weight: 500;
@@ -148,7 +148,7 @@
 
   .chip-remove:hover {
     opacity: 1;
-    background: rgba(99, 102, 241, 0.2);
+    background: color-mix(in srgb, var(--color-accent) 20%, transparent);
   }
 
   .chip-input {

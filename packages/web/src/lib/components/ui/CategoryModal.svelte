@@ -17,7 +17,7 @@
 
   let name = $state('');
   let type = $state<'expense' | 'income' | 'both'>('expense');
-  let color = $state('#6366F1');
+  let color = $state('#0F6B50');
   let icon = $state('🛒');
   let saving = $state(false);
 
@@ -30,9 +30,8 @@
   ];
 
   const PRESET_COLORS = [
-    '#6366F1', '#10B981', '#F59E0B', '#EF4444', '#0EA5E9',
-    '#8B5CF6', '#EC4899', '#14B8A6', '#F97316', '#84CC16',
-    '#22D3EE', '#D946EF', '#EAB308', '#64748B'
+    '#0F6B50', '#15803D', '#4D7C0F', '#A16207', '#C2410C', '#B91C1C', '#9D174D',
+    '#7C5C9E', '#3A64A8', '#0369A1', '#0F766E', '#475569', '#78716C', '#854D0E'
   ];
 
   let wasOpen = false;
@@ -43,12 +42,12 @@
       if (categoryToEdit) {
         name = categoryToEdit.name;
         type = categoryToEdit.type || 'expense';
-        color = categoryToEdit.color || '#6366F1';
+        color = categoryToEdit.color || '#0F6B50';
         icon = categoryToEdit.icon || '🛒';
       } else {
         name = '';
         type = 'expense';
-        color = '#6366F1';
+        color = '#0F6B50';
         icon = '🛒';
       }
     } else if (!open) {
@@ -119,7 +118,7 @@
     </div>
 
     <!-- Live Preview Card -->
-    <div class="preview-card" style="border-color: {color}50; background: linear-gradient(135deg, rgba(0,0,0,0.3), {color}12);">
+    <div class="preview-card" style="border-color: color-mix(in srgb, {color} 31%, transparent); background: color-mix(in srgb, {color} 6%, var(--color-bg-card));">
       <CategoryIcon {icon} {color} size={46} />
       <div class="preview-text">
         <div class="preview-title">{name || 'Category Name'}</div>
@@ -208,7 +207,7 @@
         disabled={saving || !name.trim()}
       >
         {#if saving}
-          <LoadingSpinner size={16} color="#ffffff" />
+          <LoadingSpinner size={16} color="currentColor" />
         {:else}
           {isEditing ? 'Save Category' : 'Create Category'}
         {/if}
@@ -226,10 +225,10 @@
 
   .type-tabs-container {
     display: flex;
-    background: rgba(255, 255, 255, 0.05);
+    background: color-mix(in srgb, var(--color-text-primary) 5%, transparent);
     padding: 4px;
-    border-radius: 12px;
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: var(--radius-lg);
+    border: 1px solid color-mix(in srgb, var(--color-text-primary) 8%, transparent);
     gap: 4px;
   }
 
@@ -250,21 +249,21 @@
   }
 
   .type-tab.expense.active {
-    background: #EF4444;
-    color: #FFFFFF;
-    box-shadow: 0 2px 8px rgba(239, 68, 68, 0.35);
+    background: var(--color-bg-card);
+    color: var(--color-expense);
+    box-shadow: var(--shadow-sm), 0 0 0 1px var(--color-border);
   }
 
   .type-tab.income.active {
-    background: #10B981;
-    color: #FFFFFF;
-    box-shadow: 0 2px 8px rgba(16, 185, 129, 0.35);
+    background: var(--color-bg-card);
+    color: var(--color-income);
+    box-shadow: var(--shadow-sm), 0 0 0 1px var(--color-border);
   }
 
   .type-tab.both.active {
-    background: var(--color-accent, #6366F1);
-    color: #FFFFFF;
-    box-shadow: 0 2px 8px rgba(99, 102, 241, 0.35);
+    background: var(--color-bg-card);
+    color: var(--color-text-primary);
+    box-shadow: var(--shadow-sm), 0 0 0 1px var(--color-border);
   }
 
   .preview-card {
@@ -311,7 +310,7 @@
   .custom-emoji-input {
     width: 150px;
     padding: 4px 8px;
-    background: rgba(255, 255, 255, 0.05);
+    background: color-mix(in srgb, var(--color-text-primary) 5%, transparent);
     border: 1px solid var(--color-border);
     border-radius: 8px;
     color: var(--color-text);
@@ -329,7 +328,7 @@
     padding: 6px;
     background: rgba(0, 0, 0, 0.2);
     border: 1px solid var(--color-border);
-    border-radius: 12px;
+    border-radius: var(--radius-lg);
   }
 
   .emoji-btn {
@@ -346,13 +345,13 @@
   }
 
   .emoji-btn:hover {
-    background: rgba(255, 255, 255, 0.1);
+    background: color-mix(in srgb, var(--color-text-primary) 10%, transparent);
     transform: scale(1.15);
   }
 
   .emoji-btn.selected {
-    background: rgba(99, 102, 241, 0.25);
-    border-color: #6366F1;
+    background: color-mix(in srgb, var(--color-accent) 25%, transparent);
+    border-color: var(--color-accent);
     transform: scale(1.2);
   }
 
@@ -400,9 +399,9 @@
   }
 
   .color-swatch-btn.selected {
-    border-color: #FFFFFF;
-    transform: scale(1.2);
-    box-shadow: 0 0 12px rgba(255, 255, 255, 0.4);
+    border-color: var(--color-bg-card);
+    transform: scale(1.15);
+    box-shadow: 0 0 0 2px var(--color-text-primary);
   }
 
   .form-actions {

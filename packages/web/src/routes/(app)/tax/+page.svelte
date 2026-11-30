@@ -110,7 +110,7 @@
     </div>
   {:else if report}
     <!-- Summary Stat Cards (Web Dashboard View Only) -->
-    <div class="grid-4 stagger no-print" style="margin-bottom:24px;">
+    <div class="kpi-strip stagger no-print" style="margin-bottom:24px;">
       <StatCard
         label="Gross Annual Receipts"
         value={formatCurrency(report.grossIncome)}
