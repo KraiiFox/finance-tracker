@@ -69,6 +69,7 @@ export const transactions = sqliteTable('transactions', {
   locationAddress: text('location_address'),
   latitude: real('latitude'),
   longitude: real('longitude'),
+  app: text('app'), // app that sent the notification, e.g. a bank or e-wallet app
   date: text('date').notNull(),
   tags: text('tags').notNull().default('[]'), // JSON array
   createdAt: text('created_at').notNull(),

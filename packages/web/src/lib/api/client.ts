@@ -344,6 +344,7 @@ export interface Transaction {
   locationAddress?: string | null;
   latitude?: number | null;
   longitude?: number | null;
+  app?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -386,6 +387,7 @@ export interface TransactionInput {
   locationAddress?: string | null;
   latitude?: number | null;
   longitude?: number | null;
+  app?: string | null;
 }
 
 export interface TransactionQuery {

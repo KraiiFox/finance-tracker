@@ -85,6 +85,7 @@ const TransactionSchema = z.object({
   categoryId: z.string().optional().nullable(),
   paymentMethodId: z.string().optional().nullable(),
   tags: z.array(z.string()).default([]),
+  app: optText(100),
   ...LocationFields,
 });
 
@@ -198,6 +199,7 @@ const transactionRoutes: FastifyPluginAsync = async (fastify) => {
         locationAddress: transactions.locationAddress,
         latitude: transactions.latitude,
         longitude: transactions.longitude,
+        app: transactions.app,
         categoryId: transactions.categoryId,
         categoryName: categories.name,
         categoryIcon: categories.icon,
@@ -351,6 +353,7 @@ const transactionRoutes: FastifyPluginAsync = async (fastify) => {
       categoryId: input.categoryId ?? null,
       paymentMethodId: input.paymentMethodId ?? null,
       tags: input.tags ?? [],
+      app: input.app,
       location: input.location, locationName: input.locationName, locationAddress: input.locationAddress,
       latitude: input.latitude, longitude: input.longitude,
     };
@@ -391,6 +394,7 @@ const transactionRoutes: FastifyPluginAsync = async (fastify) => {
       locationAddress: transactions.locationAddress,
       latitude: transactions.latitude,
       longitude: transactions.longitude,
+      app: transactions.app,
       createdAt: transactions.createdAt,
       updatedAt: transactions.updatedAt,
       paymentMethodName: paymentMethods.name,

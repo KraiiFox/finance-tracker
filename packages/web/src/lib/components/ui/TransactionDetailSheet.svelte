@@ -114,6 +114,9 @@
         </div>
         <div><dt>Paid with</dt><dd>{#if tx.paymentMethodName}{tx.paymentMethodName}{:else}<span class="td-muted">—</span>{/if}</dd></div>
         <div><dt>Type</dt><dd>{tx.type === 'income' ? 'Income' : 'Expense'}</dd></div>
+        {#if tx.app}
+          <div><dt>App</dt><dd>{tx.app}</dd></div>
+        {/if}
         {#if tx.tags?.length}
           <div>
             <dt>Tags</dt>

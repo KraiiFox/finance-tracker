@@ -175,6 +175,7 @@ export function runMigrations() {
   if (!txCols.includes('location_address')) sqlite.exec(`ALTER TABLE transactions ADD COLUMN location_address TEXT`);
   if (!txCols.includes('latitude')) sqlite.exec(`ALTER TABLE transactions ADD COLUMN latitude REAL`);
   if (!txCols.includes('longitude')) sqlite.exec(`ALTER TABLE transactions ADD COLUMN longitude REAL`);
+  if (!txCols.includes('app')) sqlite.exec(`ALTER TABLE transactions ADD COLUMN app TEXT`);
   sqlite.exec(`CREATE INDEX IF NOT EXISTS idx_transactions_import_ref ON transactions(user_id, import_ref)`);
 
   const billCols = (sqlite.prepare('PRAGMA table_info(recurring_bills)').all() as Array<{ name: string }>).map((c) => c.name);
