@@ -20,6 +20,7 @@
     { label: 'Dashboard', href: '/dashboard', category: 'Navigation', icon: 'layout-dashboard' },
     { label: 'Transactions', href: '/transactions', category: 'Navigation', icon: 'arrow-left-right' },
     { label: 'Calendar', href: '/calendar', category: 'Navigation', icon: 'calendar' },
+    { label: 'Map', href: '/map', category: 'Navigation', icon: 'map-pin' },
     { label: 'Bills & Subscriptions', href: '/bills', category: 'Navigation', icon: 'repeat' },
     { label: 'Budgets', href: '/budgets', category: 'Navigation', icon: 'wallet' },
     { label: 'Categories', href: '/categories', category: 'Navigation', icon: 'tag' },
@@ -281,6 +282,8 @@
                       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 3 4 7l4 4"/><path d="M4 7h16"/><path d="m16 21 4-4-4-4"/><path d="M20 17H4"/></svg>
                     {:else if item.icon === 'calendar'}
                       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+                    {:else if item.icon === 'map-pin'}
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/></svg>
                     {:else if item.icon === 'repeat'}
                       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>
                     {:else if item.icon === 'wallet'}

@@ -14,6 +14,7 @@
     { href: '/transactions', label: 'Transactions', icon: 'arrow-left-right' },
     { href: '/analytics', label: 'Analytics', icon: 'pie-chart' },
     { href: '/calendar', label: 'Calendar', icon: 'calendar' },
+    { href: '/map', label: 'Map', icon: 'map-pin' },
     { href: '/bills', label: 'Bills', icon: 'repeat' },
     { href: '/budgets', label: 'Budgets', icon: 'wallet' },
     { href: '/categories', label: 'Categories', icon: 'tag' },
@@ -30,7 +31,7 @@
 
   // Desktop sidebar groups (same destinations as navItemsVisible)
   const groupOf: Record<string, string> = {
-    '/dashboard': 'Overview', '/transactions': 'Overview', '/analytics': 'Overview', '/calendar': 'Overview',
+    '/dashboard': 'Overview', '/transactions': 'Overview', '/analytics': 'Overview', '/calendar': 'Overview', '/map': 'Overview',
     '/bills': 'Planning', '/budgets': 'Planning', '/categories': 'Planning', '/automations': 'Planning',
     '/tax': 'Tools', '/ai': 'Tools', '/requests': 'Admin',
   };
@@ -227,6 +228,8 @@
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21.21 15.89A10 10 0 1 1 8 2.83"/><path d="M22 12A10 10 0 0 0 12 2v10z"/></svg>
   {:else if name === 'calendar'}
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+  {:else if name === 'map-pin'}
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0" /><circle cx="12" cy="10" r="3" /></svg>
   {:else if name === 'repeat'}
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m17 2 4 4-4 4" /><path d="M3 11v-1a4 4 0 0 1 4-4h14" /><path d="m7 22-4-4 4-4" /><path d="M21 13v1a4 4 0 0 1-4 4H3" /></svg>
   {:else if name === 'wallet'}

@@ -2,7 +2,7 @@ import { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { db } from '../db/index.js';
 import { transactions, categories, paymentMethods, settings } from '../db/schema.js';
-import { eq, and, desc, gte, lte, like, sql } from 'drizzle-orm';
+import { eq, and, desc, gte, lte, like, sql, isNotNull } from 'drizzle-orm';
 import { generateId, now, safeJsonParse } from '../utils/helpers.js';
 import { triggerWebhooks } from '../services/webhooks.js';
 import { applyRulesForNewTransaction, loadActiveRules, runRules, recordMatches } from '../services/automation.js';
@@ -172,6 +172,59 @@ const transactionRoutes: FastifyPluginAsync = async (fastify) => {
         totalPages: Math.ceil(total / query.limit),
       },
     });
+  });
+
+  // GET /api/transactions/locations — every transaction with coordinates (for the map view)
+  fastify.get('/locations', async (request, reply) => {
+    const query = z.object({
+      type: z.enum(['income', 'expense']).optional(),
+      categoryId: z.string().optional(),
+      paymentMethodId: z.string().optional(),
+      from: z.string().optional(),
+      to: z.string().optional(),
+      search: z.string().optional(),
+    }).parse(request.query);
+
+    const base = [eq(transactions.userId, request.userId)];
+    if (query.type) base.push(eq(transactions.type, query.type));
+    if (query.categoryId) base.push(eq(transactions.categoryId, query.categoryId));
+    if (query.paymentMethodId) base.push(eq(transactions.paymentMethodId, query.paymentMethodId));
+    if (query.from) base.push(gte(transactions.date, query.from));
+    if (query.to) base.push(lte(transactions.date, query.to));
+    if (query.search) {
+      const term = `%${query.search}%`;
+      base.push(sql`(${transactions.description} LIKE ${term} OR ${transactions.locationName} LIKE ${term} OR ${transactions.locationAddress} LIKE ${term})`);
+    }
+    const located = and(...base, isNotNull(transactions.latitude), isNotNull(transactions.longitude));
+
+    const rows = db.select({
+      id: transactions.id,
+      type: transactions.type,
+      amount: transactions.amount,
+      currency: transactions.currency,
+      description: transactions.description,
+      date: transactions.date,
+      locationName: transactions.locationName,
+      locationAddress: transactions.locationAddress,
+      latitude: transactions.latitude,
+      longitude: transactions.longitude,
+      categoryId: transactions.categoryId,
+      categoryName: categories.name,
+      categoryColor: categories.color,
+      categoryIcon: categories.icon,
+      paymentMethodName: paymentMethods.name,
+    })
+      .from(transactions)
+      .leftJoin(categories, eq(transactions.categoryId, categories.id))
+      .leftJoin(paymentMethods, eq(transactions.paymentMethodId, paymentMethods.id))
+      .where(located)
+      .orderBy(desc(transactions.date), desc(transactions.createdAt))
+      .limit(10000)
+      .all();
+
+    const total = db.select({ count: sql<number>`count(*)` }).from(transactions).where(and(...base)).get()?.count ?? 0;
+
+    return reply.send({ data: rows, totalInRange: total, unlocatedCount: Math.max(0, total - rows.length) });
   });
 
   // POST /api/transactions

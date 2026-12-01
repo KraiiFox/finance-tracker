@@ -119,6 +119,8 @@ export const api = {
   transactions: {
     list: (params?: TransactionQuery) =>
       request<PaginatedResponse<Transaction>>('GET', `/transactions?${new URLSearchParams(params as Record<string, string>)}`),
+    locations: (params: Record<string, string> = {}) =>
+      request<LocatedTransactionsResponse>('GET', `/transactions/locations?${new URLSearchParams(params)}`),
     get: (id: string) => request<Transaction>('GET', `/transactions/${id}`),
     create: (data: TransactionInput) => request<Transaction>('POST', '/transactions', data),
     update: (id: string, data: Partial<TransactionInput>) => request<Transaction>('PUT', `/transactions/${id}`, data),
@@ -344,6 +346,30 @@ export interface Transaction {
   longitude?: number | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface LocatedTransaction {
+  id: string;
+  type: 'income' | 'expense';
+  amount: number;
+  currency: string;
+  description: string;
+  date: string;
+  locationName: string | null;
+  locationAddress: string | null;
+  latitude: number;
+  longitude: number;
+  categoryId: string | null;
+  categoryName: string | null;
+  categoryColor: string | null;
+  categoryIcon: string | null;
+  paymentMethodName: string | null;
+}
+
+export interface LocatedTransactionsResponse {
+  data: LocatedTransaction[];
+  totalInRange: number;
+  unlocatedCount: number;
 }
 
 export interface TransactionInput {

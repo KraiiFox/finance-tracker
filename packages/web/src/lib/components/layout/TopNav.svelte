@@ -18,6 +18,7 @@
 
   let secondary = $derived([
     { href: '/calendar', label: 'Calendar', desc: 'Day-by-day money flow', narrow: true },
+    { href: '/map', label: 'Map', desc: 'Where you spend, place by place' },
     { href: '/categories', label: 'Categories', desc: 'Organise income and spending' },
     { href: '/automations', label: 'Automations', desc: 'Rules that categorise for you' },
     { href: '/tax', label: 'Tax Center', desc: 'Deductions and annual reports' },
