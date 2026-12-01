@@ -6,6 +6,7 @@
   import LoadingSpinner from '$lib/components/ui/LoadingSpinner.svelte';
   import Modal from '$lib/components/ui/Modal.svelte';
   import TransactionModal from '$lib/components/ui/TransactionModal.svelte';
+  import TransactionDetailSheet from '$lib/components/ui/TransactionDetailSheet.svelte';
   import { vibrate } from '$lib/components/ui/nativeFx';
 
   let loading = $state(true);
@@ -260,6 +261,15 @@
     showQuickAdd = true;
   }
 
+  let detailTx = $state<Transaction | null>(null);
+  let showDetail = $state(false);
+
+  function openDetailTx(tx: Transaction) {
+    showDayModal = false;
+    detailTx = tx;
+    showDetail = true;
+  }
+
   function openEditTx(tx: Transaction) {
     showDayModal = false;
     editingTx = tx;
@@ -506,8 +516,8 @@
                   class="day-item-card clickable-item"
                   role="button"
                   tabindex="0"
-                  onclick={() => openEditTx(tx)}
-                  onkeydown={(e) => e.key === 'Enter' && openEditTx(tx)}
+                  onclick={() => openDetailTx(tx)}
+                  onkeydown={(e) => e.key === 'Enter' && openDetailTx(tx)}
                 >
                   <div class="item-left">
                     <div class="item-icon-box" class:income-icon={tx.type === 'income'} class:expense-icon={tx.type === 'expense'}>
@@ -515,7 +525,7 @@
                     </div>
                     <div>
                       <div class="item-title">{tx.description}</div>
-                      <div class="item-subtext">{tx.categoryName || 'Uncategorized'}</div>
+                      <div class="item-subtext">{tx.categoryName || 'Uncategorized'}{tx.locationName ? ` · 📍 ${tx.locationName}` : ''}</div>
                     </div>
                   </div>
                   <div class="item-right">
@@ -532,6 +542,13 @@
     {/if}
   </Modal>
 {/if}
+
+<TransactionDetailSheet
+  open={showDetail}
+  transaction={detailTx}
+  onclose={() => (showDetail = false)}
+  onedit={(tx) => { showDetail = false; openEditTx(tx); }}
+/>
 
 <TransactionModal
   open={showQuickAdd}

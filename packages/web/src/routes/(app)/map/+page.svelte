@@ -11,6 +11,8 @@
   import LoadingSpinner from '$lib/components/ui/LoadingSpinner.svelte';
   import CountUp from '$lib/components/ui/CountUp.svelte';
   import { categoryIconEmoji } from '$lib/components/ui/categoryIcons';
+  import { page } from '$app/stores';
+  import { TILE_URLS, TILE_OPTIONS, safeColor, cssVar, pinSvg, loadLeaflet } from '$lib/map';
 
   // ── Filters ──
   type Period = '30d' | '90d' | 'ytd' | '12m' | 'all';
@@ -267,24 +269,11 @@
   let needsFit = $state(true);
   let resizeObs: ResizeObserver | null = null;
 
-  const TILE = {
-    light: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
-    dark: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
-  };
-
-  function cssVar(name: string, fallback: string) {
-    if (typeof document === 'undefined') return fallback;
-    return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
-  }
 
   function setTiles(t: 'light' | 'dark') {
     if (!L || !map) return;
     tiles?.remove();
-    tiles = L.tileLayer(TILE[t], {
-      subdomains: 'abcd',
-      maxZoom: 20,
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions" target="_blank" rel="noopener">CARTO</a>',
-    }).addTo(map);
+    tiles = L.tileLayer(TILE_URLS[t], TILE_OPTIONS).addTo(map);
   }
 
   function esc(s: string) {
@@ -295,17 +284,13 @@
     return 8 + Math.sqrt(total / maxTotal) * 20;
   }
 
-  function safeColor(c: string | null | undefined, fallback: string) {
-    return c && /^#[0-9a-f]{3,8}$/i.test(c) ? c : fallback;
-  }
-
   function pinIcon(color: string, ring: string, selected: boolean) {
     return L!.divIcon({
       className: selected ? 'tx-pin selected' : 'tx-pin',
       iconSize: [28, 38],
       iconAnchor: [14, 37],
       tooltipAnchor: [0, -34],
-      html: `<div class="pin-inner"><svg width="28" height="38" viewBox="0 0 28 38" aria-hidden="true"><path d="M14 1.5C7.1 1.5 1.5 6.9 1.5 13.6c0 9.1 12.5 22.9 12.5 22.9s12.5-13.8 12.5-22.9C26.5 6.9 20.9 1.5 14 1.5z" fill="${color}" stroke="${ring}" stroke-width="2"/><circle cx="14" cy="13.6" r="4.6" fill="${ring}"/></svg></div>`,
+      html: `<div class="pin-inner">${pinSvg(color, ring)}</div>`,
     });
   }
 
@@ -478,13 +463,13 @@
 
   onMount(async () => {
     const [mod, cats, pms] = await Promise.all([
-      import('leaflet'),
+      loadLeaflet(),
       api.categories.list().catch(() => [] as Category[]),
       api.paymentMethods.list().catch(() => [] as PaymentMethod[]),
     ]);
     categories = cats;
     paymentMethodsList = pms;
-    L = (mod as unknown as { default?: typeof import('leaflet') }).default ?? (mod as typeof import('leaflet'));
+    L = mod;
     if (!mapEl) return;
     // keyboard: false — Leaflet's keyboard handler focuses the map on mousedown, which
     // scrolls the app's scroll container mid-click and makes pins miss their clicks.
@@ -500,6 +485,22 @@
     resizeObs = new ResizeObserver(() => map?.invalidateSize());
     resizeObs.observe(mapEl);
     mapReady = true;
+
+    // Deep link from a transaction's details: /map?tx=<id>
+    const focusTx = $page.url.searchParams.get('tx');
+    if (focusTx) {
+      period = 'all';
+      viewMode = 'pins'; // not persisted — this visit only
+      await load(false);
+      const t = rows.find((r) => r.id === focusTx);
+      if (t) {
+        map.setView([t.latitude, t.longitude], 17, { animate: false });
+        selectTx(t.id, false);
+      } else {
+        fitAll(false);
+      }
+      return;
+    }
     await load();
   });
 

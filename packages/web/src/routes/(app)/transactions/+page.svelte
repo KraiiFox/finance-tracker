@@ -7,6 +7,7 @@
   import Modal from '$lib/components/ui/Modal.svelte';
   import LoadingSpinner from '$lib/components/ui/LoadingSpinner.svelte';
   import TransactionModal from '$lib/components/ui/TransactionModal.svelte';
+  import TransactionDetailSheet from '$lib/components/ui/TransactionDetailSheet.svelte';
   import TagInput from '$lib/components/ui/TagInput.svelte';
   import SwipeRow from '$lib/components/ui/SwipeRow.svelte';
   import { categoryIconEmoji } from '$lib/components/ui/categoryIcons';
@@ -37,6 +38,8 @@
   let showModal = $state(false);
   let editingTx = $state<Transaction | null>(null);
   let showDeleteModal = $state(false);
+  let detailTx = $state<Transaction | null>(null);
+  let showDetail = $state(false);
   let deletingId = $state('');
   let saving = $state(false);
 
@@ -192,6 +195,28 @@
   function openEdit(tx: Transaction) {
     editingTx = tx;
     showModal = true;
+  }
+
+  function openDetail(tx: Transaction) {
+    detailTx = tx;
+    showDetail = true;
+  }
+
+  // Clicking a row opens its details — unless the click was on a control inside it
+  function onRowClick(e: MouseEvent, tx: Transaction) {
+    if ((e.target as HTMLElement).closest('button, a, input, select, label')) return;
+    openDetail(tx);
+  }
+
+  // Mobile cards sit inside a SwipeRow: ignore the tap that ends a swipe or closes an open row
+  let tapStart = { x: 0, y: 0 };
+  function onCardPointerDown(e: PointerEvent) {
+    tapStart = { x: e.clientX, y: e.clientY };
+  }
+  function onCardClick(e: MouseEvent, tx: Transaction) {
+    if (Math.abs(e.clientX - tapStart.x) > 8 || Math.abs(e.clientY - tapStart.y) > 8) return;
+    if ((e.currentTarget as HTMLElement).closest('.sw-content')?.classList.contains('sw-open')) return;
+    openDetail(tx);
   }
 
   async function handleDelete() {
@@ -400,7 +425,7 @@
               {#each group.rows as tx (tx.id)}
                 {@const convertedInfo = formatAmountWithConversion(tx.amount, tx.currency)}
                 {@const catObj = categories.find(c => c.id === tx.categoryId)}
-                <tr class="tx-row">
+                <tr class="tx-row" onclick={(e) => onRowClick(e, tx)} onkeydown={(e) => { if (e.key === 'Enter' && e.target === e.currentTarget) openDetail(tx); }} tabindex="0" aria-label="View {tx.description}">
                   <td>
                     <div class="tx-desc-cell">
                       <span class="tx-avatar" style="--c:{tx.categoryColor ?? 'var(--color-text-muted)'}">
@@ -482,7 +507,9 @@
                 <span>Delete</span>
               </button>
             {/snippet}
-            <div class="mobile-tx-card">
+            <!-- svelte-ignore a11y_click_events_have_key_events -->
+            <!-- svelte-ignore a11y_no_static_element_interactions -->
+            <div class="mobile-tx-card" onpointerdown={onCardPointerDown} onclick={(e) => onCardClick(e, tx)}>
               <div class="mobile-tx-main">
                 <div class="mobile-cat-pill" style="background:color-mix(in srgb, {tx.categoryColor ?? 'var(--color-accent)'} 9%, transparent);">
                   <span class="color-dot" style="background:{tx.categoryColor ?? 'var(--color-accent)'};"></span>
@@ -500,6 +527,9 @@
                       <span class="mobile-tx-cat truncate">{tx.paymentMethodName}</span>
                     {/if}
                   </div>
+                  {#if tx.locationName || tx.locationAddress}
+                    <div class="mobile-tx-place truncate">📍 {tx.locationName || tx.locationAddress}</div>
+                  {/if}
                   {#if tx.tags.length > 0}
                     <div class="mobile-tx-tags">
                       {#each tx.tags as tag}
@@ -585,6 +615,14 @@
 </div>
 
 <!-- Modal: Add / Edit Transaction -->
+<TransactionDetailSheet
+  open={showDetail}
+  transaction={detailTx}
+  onclose={() => (showDetail = false)}
+  onedit={(tx) => { showDetail = false; openEdit(tx); }}
+  ondelete={(tx) => { showDetail = false; deletingId = tx.id; showDeleteModal = true; }}
+/>
+
 <TransactionModal
   open={showModal}
   transactionToEdit={editingTx}
@@ -671,6 +709,8 @@
     transition: transform 0.25s var(--ease-spring);
   }
   .tx-row:hover .tx-avatar { transform: scale(1.08) rotate(-6deg); }
+  .tx-row { cursor: pointer; }
+  .tx-row:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; }
   .tx-row td { border-bottom: 0; }
   .tx-desc { font-weight: 700; color: var(--color-text-primary); max-width: 420px; }
   .tx-meta { display: flex; align-items: center; gap: 6px; margin-top: 2px; min-width: 0; flex-wrap: wrap; }
@@ -718,6 +758,7 @@
     .tx-sheet { padding: 6px 14px 14px; }
     .mobile-tx-cards { display: flex; flex-direction: column; }
 
+    .mobile-tx-place { font-size: 0.786rem; color: var(--color-text-muted); margin-top: 3px; }
     .mobile-tx-card {
       display: flex;
       align-items: center;

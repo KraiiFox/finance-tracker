@@ -12,6 +12,8 @@
   import { chartTheme, baseTooltip } from '$lib/theme';
   import { auth } from '$lib/stores';
   import QuickAddModal from '$lib/components/ui/QuickAddModal.svelte';
+  import TransactionDetailSheet from '$lib/components/ui/TransactionDetailSheet.svelte';
+  import TransactionModal from '$lib/components/ui/TransactionModal.svelte';
 
   let loading = $state(true);
   let mounted = $state(false);
@@ -22,6 +24,11 @@
   let recentTx = $state<Transaction[]>([]);
   let insights = $state<Insight[]>([]);
   let upcomingBills = $state<RecurringBill[]>([]);
+
+  let detailTx = $state<Transaction | null>(null);
+  let showDetail = $state(false);
+  let editTx = $state<Transaction | null>(null);
+  let showEdit = $state(false);
 
   async function load() {
     loading = true;
@@ -314,14 +321,14 @@
           {#each activityGroups as g, gi (g.key)}
             <div class="day-label" style="animation-delay:{gi * 50}ms">{g.label}</div>
             {#each g.rows as tx, i (tx.id)}
-              <div class="act-row" style="animation-delay:{gi * 50 + i * 30}ms">
+              <button type="button" class="act-row" style="animation-delay:{gi * 50 + i * 30}ms" onclick={() => { detailTx = tx; showDetail = true; }}>
                 <span class="avatar" style="--c:{tx.categoryColor ?? 'var(--color-text-muted)'}">{(tx.description || '?').trim()[0]?.toUpperCase()}</span>
                 <span class="act-main min-w-0">
                   <span class="act-title truncate">{tx.description}</span>
-                  <span class="act-sub truncate">{tx.categoryName ?? 'Uncategorized'}{tx.tags?.length ? ' · #' + tx.tags[0] : ''}</span>
+                  <span class="act-sub truncate">{tx.categoryName ?? 'Uncategorized'}{tx.locationName ? ' · 📍 ' + tx.locationName : tx.tags?.length ? ' · #' + tx.tags[0] : ''}</span>
                 </span>
                 <span class="act-amt" class:in={tx.type === 'income'}>{tx.type === 'income' ? '+' : ''}{formatCurrency(tx.amount, tx.currency)}</span>
-              </div>
+              </button>
             {/each}
           {/each}
         {/if}
@@ -434,6 +441,14 @@
   {/if}
 </div>
 
+<TransactionDetailSheet
+  open={showDetail}
+  transaction={detailTx}
+  onclose={() => (showDetail = false)}
+  onedit={(tx) => { showDetail = false; editTx = tx; showEdit = true; }}
+/>
+<TransactionModal open={showEdit} transactionToEdit={editTx} onclose={() => { showEdit = false; editTx = null; }} onSuccess={load} />
+
 <QuickAddModal open={quickAdd !== null} initialType={quickAdd ?? 'expense'} onclose={() => (quickAdd = null)} onSuccess={load} />
 
 <style>
@@ -482,8 +497,15 @@
     display: flex;
     align-items: center;
     gap: 14px;
+    width: calc(100% + 20px);
     padding: 9px 10px;
     margin: 0 -10px;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
     border-radius: 18px;
     transition: background-color 0.15s ease;
     animation: fadeIn 0.35s var(--ease-out) both;
