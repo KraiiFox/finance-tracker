@@ -1,7 +1,7 @@
 <script lang="ts">
   import 'leaflet/dist/leaflet.css';
   import { onMount, onDestroy, tick } from 'svelte';
-  import type { Map as LMap, TileLayer, FeatureGroup, CircleMarker } from 'leaflet';
+  import type { Map as LMap, TileLayer, FeatureGroup, CircleMarker, Marker as LMarker } from 'leaflet';
   import { api } from '$lib/api/client';
   import type { LocatedTransaction, Category, PaymentMethod, Transaction } from '$lib/api/client';
   import { toasts, formatCurrency, convertCurrency, activeTargetCurrency } from '$lib/stores';
@@ -38,6 +38,30 @@
     { value: 'visits', label: 'Visits' },
     { value: 'recent', label: 'Recent' },
   ];
+  const txSortOptions = [
+    { value: 'recent', label: 'Recent' },
+    { value: 'amount', label: 'Amount' },
+  ];
+  const viewOptions = [
+    { value: 'places', label: 'Places' },
+    { value: 'pins', label: 'Pins' },
+  ];
+
+  // Places = one bubble per place; Pins = one pin per transaction at its exact coordinates
+  const VIEW_KEY = 'ft_map_view';
+  function readView(): 'places' | 'pins' {
+    try { return localStorage.getItem(VIEW_KEY) === 'pins' ? 'pins' : 'places'; } catch { return 'places'; }
+  }
+  let viewMode = $state<'places' | 'pins'>(typeof window === 'undefined' ? 'places' : readView());
+  let txSort = $state<'recent' | 'amount'>('recent');
+
+  function setView(v: string) {
+    viewMode = v === 'pins' ? 'pins' : 'places';
+    selectedKey = null;
+    selectedTxId = null;
+    try { localStorage.setItem(VIEW_KEY, viewMode); } catch {}
+    needsFit = true;
+  }
 
   // ── Data ──
   let loading = $state(true);
@@ -47,6 +71,7 @@
   let categories = $state<Category[]>([]);
   let paymentMethodsList = $state<PaymentMethod[]>([]);
   let selectedKey = $state<string | null>(null);
+  let selectedTxId = $state<string | null>(null);
   let editingTx = $state<Transaction | null>(null);
   let showEdit = $state(false);
 
@@ -84,6 +109,7 @@
       totalInRange = res.totalInRange;
       unlocatedCount = res.unlocatedCount;
       if (selectedKey && !places.some((p) => p.key === selectedKey)) selectedKey = null;
+      if (selectedTxId && !rows.some((t) => t.id === selectedTxId)) selectedTxId = null;
       needsFit = fit;
     } catch (err: unknown) {
       toasts.error('Failed to load map data', err instanceof Error ? err.message : '');
@@ -200,6 +226,9 @@
   let topByVisits = $derived([...places].sort((a, b) => b.count - a.count)[0] ?? null);
   let coverage = $derived(totalInRange > 0 ? Math.round((rows.length / totalInRange) * 100) : 0);
   let selected = $derived(places.find((p) => p.key === selectedKey) ?? null);
+  let selectedTx = $derived(rows.find((t) => t.id === selectedTxId) ?? null);
+  let placeOfSelectedTx = $derived(selectedTx ? places.find((p) => p.txs.some((t) => t.id === selectedTx!.id)) ?? null : null);
+  let sortedTxs = $derived(txSort === 'amount' ? [...rows].sort((a, b) => toTarget(b.amount, b.currency) - toTarget(a.amount, a.currency)) : rows);
 
   // Legend: categories present on the map, by amount
   let legend = $derived.by(() => {
@@ -214,6 +243,12 @@
     return [...m.values()].sort((a, b) => b.total - a.total).slice(0, 6);
   });
 
+  // Category icons are usually emoji; ignore plain-text icon names
+  function iconEmoji(icon: string | null | undefined): string | null {
+    const e = categoryIconEmoji(icon);
+    return e && !/[a-z]/i.test(e) ? e : null;
+  }
+
   const money = (v: number) => formatCurrency(v, target);
   const fmtDate = (d: string) =>
     new Date(d + 'T00:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: d.slice(0, 4) === String(new Date().getFullYear()) ? undefined : 'numeric' });
@@ -227,6 +262,7 @@
   let tiles: TileLayer | null = null;
   let markerLayer: FeatureGroup | null = null;
   let markers = new Map<string, CircleMarker>();
+  let pinMarkers = new Map<string, LMarker>();
   let mapReady = $state(false);
   let needsFit = $state(true);
   let resizeObs: ResizeObserver | null = null;
@@ -259,46 +295,132 @@
     return 8 + Math.sqrt(total / maxTotal) * 20;
   }
 
+  function safeColor(c: string | null | undefined, fallback: string) {
+    return c && /^#[0-9a-f]{3,8}$/i.test(c) ? c : fallback;
+  }
+
+  function pinIcon(color: string, ring: string, selected: boolean) {
+    return L!.divIcon({
+      className: selected ? 'tx-pin selected' : 'tx-pin',
+      iconSize: [28, 38],
+      iconAnchor: [14, 37],
+      tooltipAnchor: [0, -34],
+      html: `<div class="pin-inner"><svg width="28" height="38" viewBox="0 0 28 38" aria-hidden="true"><path d="M14 1.5C7.1 1.5 1.5 6.9 1.5 13.6c0 9.1 12.5 22.9 12.5 22.9s12.5-13.8 12.5-22.9C26.5 6.9 20.9 1.5 14 1.5z" fill="${color}" stroke="${ring}" stroke-width="2"/><circle cx="14" cy="13.6" r="4.6" fill="${ring}"/></svg></div>`,
+    });
+  }
+
+  function txTooltip(t: LocatedTransaction) {
+    const where = t.locationName && t.locationName !== t.description ? `${esc(t.locationName)} · ` : '';
+    return `<div class="mt-name">${esc(t.description)}</div><div class="mt-meta">${where}${esc(formatCurrency(t.amount, t.currency))} · ${esc(fmtDate(t.date))}</div>`;
+  }
+
+  function addPin(t: LocatedTransaction, accent: string, ring: string, selectedPin: boolean) {
+    const m = L!.marker([t.latitude, t.longitude], {
+      icon: pinIcon(safeColor(t.categoryColor, accent), ring, selectedPin),
+      zIndexOffset: selectedPin ? 1000 : 0,
+      riseOnHover: true,
+      keyboard: true,
+      title: t.description,
+    });
+    m.bindTooltip(txTooltip(t), { direction: 'top', className: 'map-tip', opacity: 1 });
+    m.on('click', (e) => { L!.DomEvent.stopPropagation(e); selectTx(t.id, false); });
+    m.addTo(markerLayer!);
+    pinMarkers.set(t.id, m);
+  }
+
   function drawMarkers() {
     if (!L || !map || !markerLayer) return;
     markerLayer.clearLayers();
     markers.clear();
+    pinMarkers.clear();
     const accent = cssVar('--color-accent', '#0E5E57');
     const ring = cssVar('--color-bg-card', '#FFFFFF');
+
+    if (viewMode === 'pins') {
+      // Oldest first so the newest pins sit on top where they overlap
+      for (const t of [...rows].reverse()) addPin(t, accent, ring, t.id === selectedTxId);
+      return;
+    }
+
     // Draw large bubbles first so small ones stay clickable on top
     for (const p of [...places].sort((a, b) => b.total - a.total)) {
       const isSel = p.key === selectedKey;
-      const color = p.color || accent;
+      const color = safeColor(p.color, accent);
       const m = L.circleMarker([p.lat, p.lng], {
         radius: radiusFor(p.total),
         color: isSel ? ring : color,
         weight: isSel ? 3 : 1.5,
         fillColor: color,
-        fillOpacity: isSel ? 0.92 : selectedKey ? 0.35 : 0.6,
+        fillOpacity: isSel ? 0.35 : selectedKey ? 0.25 : 0.6,
         className: isSel ? 'place-marker selected' : 'place-marker',
       });
       m.bindTooltip(
         `<div class="mt-name">${esc(p.name)}</div><div class="mt-meta">${esc(money(p.total))} · ${p.count} ${p.count === 1 ? 'visit' : 'visits'}</div>`,
         { direction: 'top', offset: [0, -radiusFor(p.total) + 2], className: 'map-tip', opacity: 1 }
       );
-      m.on('click', () => selectPlace(p.key, false));
+      m.on('click', (e) => { L!.DomEvent.stopPropagation(e); selectPlace(p.key, false); });
       m.addTo(markerLayer);
       markers.set(p.key, m);
     }
     markers.get(selectedKey ?? '')?.bringToFront();
+
+    // Inside a selected place, show exactly where each visit was recorded
+    const sel = places.find((p) => p.key === selectedKey);
+    if (sel) {
+      for (const t of sel.txs) {
+        if (t.id === selectedTxId) continue;
+        const dot = L.circleMarker([t.latitude, t.longitude], {
+          radius: 5, color: ring, weight: 2, fillColor: safeColor(t.categoryColor, accent), fillOpacity: 1,
+          className: 'visit-dot',
+        });
+        dot.bindTooltip(txTooltip(t), { direction: 'top', offset: [0, -4], className: 'map-tip', opacity: 1 });
+        dot.on('click', (e) => { L!.DomEvent.stopPropagation(e); selectTx(t.id, false); });
+        dot.addTo(markerLayer);
+      }
+    }
+    const st = rows.find((t) => t.id === selectedTxId);
+    if (st) addPin(st, accent, ring, true);
   }
 
   function fitAll(animate = true) {
-    if (!map || !markerLayer || places.length === 0) return;
-    if (places.length === 1) {
-      map.setView([places[0].lat, places[0].lng], 15, { animate });
+    if (!map || !markerLayer || rows.length === 0) return;
+    const bounds = L!.latLngBounds(rows.map((t) => [t.latitude, t.longitude] as [number, number]));
+    if (bounds.getNorthEast().equals(bounds.getSouthWest())) {
+      map.setView(bounds.getCenter(), 16, { animate });
     } else {
-      map.fitBounds(markerLayer.getBounds(), { padding: [48, 48], maxZoom: 15, animate });
+      map.fitBounds(bounds, { padding: [56, 56], maxZoom: viewMode === 'pins' ? 17 : 15, animate });
+    }
+  }
+
+  async function selectTx(id: string | null, fly = true) {
+    selectedTxId = id;
+    if (!id || !map) return;
+    const t = rows.find((x) => x.id === id);
+    if (t && fly) map.flyTo([t.latitude, t.longitude], Math.max(map.getZoom(), 17), { duration: 0.8 });
+    await tick();
+    document.getElementById(`tx-${id}`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }
+
+  function backFromTx() {
+    selectedTxId = null;
+  }
+
+  function txMapsUrl(t: LocatedTransaction) {
+    return `https://maps.apple.com/?ll=${t.latitude},${t.longitude}&q=${encodeURIComponent(t.locationName || t.description)}`;
+  }
+
+  async function copyCoords(t: LocatedTransaction) {
+    try {
+      await navigator.clipboard.writeText(`${t.latitude}, ${t.longitude}`);
+      toasts.success('Coordinates copied');
+    } catch {
+      toasts.warning('Could not copy coordinates');
     }
   }
 
   async function selectPlace(key: string | null, fly = true) {
     selectedKey = key;
+    selectedTxId = null;
     if (!key || !map) return;
     const p = places.find((x) => x.key === key);
     if (p && fly) map.flyTo([p.lat, p.lng], Math.max(map.getZoom(), 15), { duration: 0.8 });
@@ -336,7 +458,7 @@
 
   // Redraw markers when data or selection changes
   $effect(() => {
-    void places; void selectedKey; void maxTotal;
+    void places; void selectedKey; void selectedTxId; void viewMode; void maxTotal;
     if (!mapReady) return;
     drawMarkers();
     if (needsFit) {
@@ -364,11 +486,16 @@
     paymentMethodsList = pms;
     L = (mod as unknown as { default?: typeof import('leaflet') }).default ?? (mod as typeof import('leaflet'));
     if (!mapEl) return;
-    map = L.map(mapEl, { zoomControl: false, worldCopyJump: true, minZoom: 2 }).setView([25, 0], 2);
+    // keyboard: false — Leaflet's keyboard handler focuses the map on mousedown, which
+    // scrolls the app's scroll container mid-click and makes pins miss their clicks.
+    map = L.map(mapEl, { zoomControl: false, worldCopyJump: true, minZoom: 2, keyboard: false }).setView([25, 0], 2);
     L.control.zoom({ position: 'bottomright' }).addTo(map);
     map.attributionControl.setPrefix(false);
     markerLayer = L.featureGroup().addTo(map);
-    map.on('click', () => { selectedKey = null; });
+    map.on('click', () => {
+      if (selectedTxId) selectedTxId = null;
+      else selectedKey = null;
+    });
     setTiles($theme);
     resizeObs = new ResizeObserver(() => map?.invalidateSize());
     resizeObs.observe(mapEl);
@@ -429,7 +556,7 @@
     <select class="form-input filter-select" bind:value={categoryId} onchange={() => load()} aria-label="Category">
       <option value="">All categories</option>
       {#each categories as cat (cat.id)}
-        <option value={cat.id}>{categoryIconEmoji(cat.icon) ? categoryIconEmoji(cat.icon) + ' ' : ''}{cat.name}</option>
+        <option value={cat.id}>{iconEmoji(cat.icon) ? iconEmoji(cat.icon) + ' ' : ''}{cat.name}</option>
       {/each}
     </select>
     <select class="form-input filter-select" bind:value={paymentMethodId} onchange={() => load()} aria-label="Payment method">
@@ -441,6 +568,9 @@
     {#if hasExtraFilters}
       <button class="btn btn-ghost reset-btn" onclick={resetFilters}>Reset</button>
     {/if}
+    <div class="view-toggle" class:pushed={!hasExtraFilters}>
+      <SegmentedControl options={viewOptions} value={viewMode} ariaLabel="Map view" onchange={setView} />
+    </div>
   </div>
 
   <div class="map-layout">
@@ -464,7 +594,7 @@
       {/if}
 
       <div class="map-tools">
-        <button class="map-tool" onclick={() => fitAll()} title="Fit all places" aria-label="Fit all places" disabled={places.length === 0}>
+        <button class="map-tool" onclick={() => fitAll()} title="Fit everything" aria-label="Fit everything on the map" disabled={rows.length === 0}>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
         </button>
         <button class="map-tool" onclick={locateMe} title="Go to my location" aria-label="Go to my location">
@@ -472,7 +602,18 @@
         </button>
       </div>
 
-      {#if selected}
+      {#if selectedTx}
+        <div class="map-selection">
+          <span class="sel-dot" style="background:{selectedTx.categoryColor || 'var(--color-accent)'}"></span>
+          <div class="min-w-0">
+            <div class="sel-name truncate">{selectedTx.description}</div>
+            <div class="sel-meta">{formatCurrency(selectedTx.amount, selectedTx.currency)} · {fmtDate(selectedTx.date)}</div>
+          </div>
+          <button class="icon-close" onclick={backFromTx} aria-label="Clear selection">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
+      {:else if selected}
         <div class="map-selection">
           <span class="sel-dot" style="background:{selected.color || 'var(--color-accent)'}"></span>
           <div class="min-w-0">
@@ -505,7 +646,65 @@
 
     <!-- Side panel -->
     <aside class="card places-panel">
-      {#if selected}
+      {#if selectedTx}
+        {@const t = selectedTx}
+        <div class="detail">
+          <button class="back-btn" onclick={backFromTx}>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><polyline points="15 18 9 12 15 6"/></svg>
+            {selected ? selected.name : viewMode === 'pins' ? 'All transactions' : 'All places'}
+          </button>
+          <div class="detail-head">
+            <span class="detail-avatar" style="--c:{t.categoryColor || 'var(--color-accent)'}">
+              {#if iconEmoji(t.categoryIcon)}
+                <span class="avatar-emoji">{iconEmoji(t.categoryIcon)}</span>
+              {:else}
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/></svg>
+              {/if}
+            </span>
+            <div class="min-w-0">
+              <h2 class="detail-name">{t.description}</h2>
+              <p class="detail-address">{new Date(t.date + 'T00:00:00').toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}</p>
+            </div>
+          </div>
+
+          <div class="tx-hero-amt" class:income={t.type === 'income'}>{t.type === 'income' ? '+' : '−'}{formatCurrency(t.amount, t.currency)}</div>
+
+          <dl class="tx-facts">
+            {#if t.locationName}<div><dt>Place</dt><dd>{t.locationName}</dd></div>{/if}
+            {#if t.locationAddress && t.locationAddress !== t.locationName}<div><dt>Address</dt><dd>{t.locationAddress}</dd></div>{/if}
+            <div>
+              <dt>Exact spot</dt>
+              <dd class="coords">
+                <span>{t.latitude.toFixed(6)}, {t.longitude.toFixed(6)}</span>
+                <button class="copy-btn" onclick={() => copyCoords(t)} title="Copy coordinates" aria-label="Copy coordinates">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                </button>
+              </dd>
+            </div>
+            <div><dt>Category</dt><dd>{t.categoryName ?? 'Uncategorized'}</dd></div>
+            {#if t.paymentMethodName}<div><dt>Paid with</dt><dd>{t.paymentMethodName}</dd></div>{/if}
+          </dl>
+
+          <div class="detail-actions">
+            <a class="btn btn-secondary btn-sm maps-btn" href={txMapsUrl(t)} target="_blank" rel="noopener noreferrer">
+              Open in Maps
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M7 17 17 7"/><path d="M7 7h10v10"/></svg>
+            </a>
+            <button class="btn btn-secondary btn-sm" onclick={() => openTx(t.id)}>Edit</button>
+          </div>
+
+          {#if placeOfSelectedTx && placeOfSelectedTx.count > 1 && !selected}
+            {@const pl = placeOfSelectedTx}
+            {#if viewMode === 'places'}
+              <button class="place-link" onclick={() => selectPlace(pl.key)}>
+                See all {pl.count} visits at {pl.name} · {money(pl.total)}
+              </button>
+            {:else}
+              <p class="place-note">{pl.count} visits here · {money(pl.total)} in total</p>
+            {/if}
+          {/if}
+        </div>
+      {:else if selected}
         <div class="detail">
           <button class="back-btn" onclick={() => (selectedKey = null)}>
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><polyline points="15 18 9 12 15 6"/></svg>
@@ -536,11 +735,11 @@
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M7 17 17 7"/><path d="M7 7h10v10"/></svg>
           </a>
 
-          <div class="panel-sub">Transactions</div>
+          <div class="panel-sub">Visits · tap to see the exact spot</div>
           <ul class="tx-list">
             {#each selected.txs as t (t.id)}
-              <li>
-                <button class="tx-item" onclick={() => openTx(t.id)}>
+              <li id="tx-{t.id}">
+                <button class="tx-item" onclick={() => selectTx(t.id)} title="Show exact spot">
                   <span class="tx-cat" style="--c:{t.categoryColor ?? 'var(--color-text-muted)'}"></span>
                   <span class="min-w-0 tx-main">
                     <span class="tx-desc truncate">{t.description}</span>
@@ -552,6 +751,33 @@
             {/each}
           </ul>
         </div>
+      {:else if viewMode === 'pins'}
+        <div class="panel-head list-head">
+          <h2>Transactions</h2>
+          <SegmentedControl options={txSortOptions} bind:value={txSort} ariaLabel="Sort transactions" />
+        </div>
+        {#if loading && rows.length === 0}
+          {#each [1, 2, 3, 4, 5] as _}<div class="skeleton place-skel"></div>{/each}
+        {:else if rows.length === 0}
+          <p class="text-muted empty-list">Transactions with a location will show up here.</p>
+        {:else}
+          <ul class="tx-list">
+            {#each sortedTxs as t (t.id)}
+              <li id="tx-{t.id}">
+                <button class="tx-item" onclick={() => selectTx(t.id)}>
+                  <span class="tx-pin-mini" style="--c:{t.categoryColor ?? 'var(--color-accent)'}">
+                    <svg width="14" height="18" viewBox="0 0 28 38"><path d="M14 1.5C7.1 1.5 1.5 6.9 1.5 13.6c0 9.1 12.5 22.9 12.5 22.9s12.5-13.8 12.5-22.9C26.5 6.9 20.9 1.5 14 1.5z" fill="currentColor"/><circle cx="14" cy="13.6" r="4.6" fill="var(--color-bg-card)"/></svg>
+                  </span>
+                  <span class="min-w-0 tx-main">
+                    <span class="tx-desc truncate">{t.description}</span>
+                    <span class="tx-sub truncate">{fmtDate(t.date)}{t.locationName && t.locationName !== t.description ? ` · ${t.locationName}` : ''}</span>
+                  </span>
+                  <span class="tx-amt" class:income={t.type === 'income'}>{t.type === 'income' ? '+' : ''}{formatCurrency(t.amount, t.currency)}</span>
+                </button>
+              </li>
+            {/each}
+          </ul>
+        {/if}
       {:else}
         <div class="panel-head list-head">
           <h2>Places</h2>
@@ -620,6 +846,7 @@
   .filter-search { flex: 1 1 240px; min-width: 200px; }
   .filter-select { width: auto; min-width: 160px; flex: 0 1 200px; }
   .reset-btn { margin-left: auto; }
+  .view-toggle.pushed { margin-left: auto; }
 
   /* ── Layout ── */
   .map-layout {
@@ -877,6 +1104,58 @@
   .tx-amt { font-weight: 700; font-variant-numeric: tabular-nums; flex-shrink: 0; font-size: 0.929rem; }
   .tx-amt.income { color: var(--color-income); }
 
+  .avatar-emoji { font-size: 1.15rem; line-height: 1; }
+  .tx-hero-amt {
+    margin-top: 16px;
+    font-size: 2rem;
+    font-weight: 800;
+    letter-spacing: -0.04em;
+    font-variant-numeric: tabular-nums;
+  }
+  .tx-hero-amt.income { color: var(--color-income); }
+  .tx-facts {
+    margin: 14px 0 0;
+    display: flex;
+    flex-direction: column;
+    border-radius: 14px;
+    background: var(--color-bg-elevated);
+    padding: 4px 14px;
+  }
+  .tx-facts div {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 14px;
+    padding: 9px 0;
+    border-bottom: 1px solid var(--color-border-subtle);
+  }
+  .tx-facts div:last-child { border-bottom: 0; }
+  .tx-facts dt { font-size: 0.821rem; color: var(--color-text-muted); font-weight: 600; flex-shrink: 0; }
+  .tx-facts dd { margin: 0; font-size: 0.893rem; font-weight: 600; text-align: right; min-width: 0; overflow-wrap: anywhere; }
+  .tx-facts .coords { display: inline-flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
+  .copy-btn {
+    width: 26px; height: 26px;
+    display: grid; place-items: center;
+    border: 0; border-radius: 8px;
+    background: transparent; color: var(--color-text-muted);
+    cursor: pointer;
+  }
+  .copy-btn:hover { background: var(--color-bg-active); color: var(--color-text-primary); }
+  .detail-actions { display: flex; gap: 8px; margin-top: 14px; }
+  .detail-actions .maps-btn { margin-top: 0; }
+  .place-link {
+    margin-top: 14px;
+    align-self: flex-start;
+    border: 0; background: transparent; padding: 0;
+    color: var(--color-accent);
+    font-size: 0.857rem; font-weight: 600;
+    text-align: left;
+    cursor: pointer;
+  }
+  .place-link:hover { text-decoration: underline; }
+  .place-note { margin-top: 14px; font-size: 0.857rem; color: var(--color-text-muted); }
+  .tx-pin-mini { color: var(--c); flex-shrink: 0; display: grid; place-items: center; width: 16px; }
+
   .coverage-note { font-size: 0.857rem; color: var(--color-text-muted); margin-top: -8px; }
   .coverage-note a { color: var(--color-accent); font-weight: 600; }
 
@@ -900,6 +1179,19 @@
   .map-card :global(.leaflet-control-attribution a) { color: var(--color-text-secondary); }
   .map-card :global(.leaflet-bottom.leaflet-right) { display: flex; flex-direction: column; align-items: flex-end; }
   .map-card :global(.place-marker) { cursor: pointer; transition: fill-opacity 0.2s ease; }
+  .map-card :global(.visit-dot) { cursor: pointer; }
+  .map-card :global(.tx-pin) { background: none; border: 0; }
+  /* Clicks must land on Leaflet's icon element, not the SVG inside it */
+  .map-card :global(.tx-pin .pin-inner),
+  .map-card :global(.tx-pin svg) { pointer-events: none; }
+  .map-card :global(.tx-pin .pin-inner) {
+    transform-origin: 50% 100%;
+    transition: transform 0.18s var(--ease-out);
+    filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.28));
+  }
+  .map-card :global(.tx-pin:hover .pin-inner) { transform: scale(1.12); }
+  .map-card :global(.tx-pin.selected .pin-inner) { transform: scale(1.35); }
+
   .map-card :global(.map-tip) {
     background: var(--color-bg-card);
     color: var(--color-text-primary);
@@ -927,6 +1219,7 @@
     .hero-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 20px; }
     .hero-facts .wide dd { max-width: 100%; }
     .filter-select { flex: 1 1 calc(50% - 5px); min-width: 0; }
+    .view-toggle, .view-toggle.pushed { margin-left: 0; }
     .map-legend { right: 64px; }
     .legend-chip:nth-child(n + 4) { display: none; }
     .map-card { border-radius: var(--radius-xl); }
