@@ -46,10 +46,12 @@ const AMOUNT = /\b(?:RM|MYR)\s?-?\s?((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)/g
 const STOP = String.raw`(?=\s+(?:on|via|using|with|for|ref(?:erence)?|pls|please|from your|to your|at\s+\d|is|has|was|thank|successful(?:ly)?|completed|approved)\b|\s*[.;!|](?:\s|$)|,\s|\s*\(|\s*$)`;
 const AT = new RegExp(String.raw`\bat\s+(.+?)` + STOP, 'i');
 const TO = new RegExp(String.raw`\b(?:paid|payment|pay|transferred|transfer|sent|spent)\b.{0,40}?\bto\s+(.+?)` + STOP, 'i');
+const LABEL_TO = new RegExp(String.raw`\b(?:payment|paid|pay|transfer(?:red)?|sent|merchant)(?:\s+to)?\s*:\s*(.+?)(?=\s*[:|]|` + STOP.slice(3), 'i');
+const LABEL_FROM = new RegExp(String.raw`\b(?:received\s+from|from|sender)\s*:\s*(.+?)(?=\s*[:|]|` + STOP.slice(3), 'i');
 const FROM = new RegExp(String.raw`\bfrom\s+(.+?)` + STOP, 'i');
 const BY = new RegExp(String.raw`\b(?:paid|sent|transferred)\s+by\s+(.+?)` + STOP, 'i');
 
-const NOT_A_NAME = /^(your|you|the|a|an|this|that|account|acct|card|debit|credit|wallet|ewallet|e-wallet|bank|\d{1,2}[:.]\d{2})\b/i;
+const NOT_A_NAME = /^(?:(?:your|you|the|a|an|this|that|account|acct|card|debit|credit|wallet|ewallet|e-wallet|bank|\d{1,2}[:.]\d{2})\b|(?:rm|myr)\s?\d)/i;
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
@@ -86,21 +88,27 @@ function pickDate(text: string): string | null {
 
 export function cleanMerchant(raw: string): string | null {
   let s = raw.trim();
+  // "7-ELEVEN MALAYSIA SDN BHD 7-ELEVEN MALAYSIA SDN BHD" → once
+  const twice = s.match(/^(.{3,}?)\s+\1$/i);
+  if (twice) s = twice[1];
   s = s.replace(/^[\s:'"“”]+|[\s/\\:'"“”,*#-]+$/g, '');
   s = s.replace(/^\d{2,}[-\s*#/]+/, ''); // leading terminal / store id: "7012-KEDAI" → "KEDAI"
   s = s.replace(/[-\s*#/]+\d{5,}$/, ''); // trailing reference number
   s = s.replace(/\s+(?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{5,}$/, ''); // trailing mixed ref code: "GRAB*FOOD 8X2KQ"
-  s = s.replace(/\s*\b(?:sdn\.?\s*bhd\.?|bhd\.?|berhad|plt|ltd\.?)$/i, '');
+  const corporate = /\s*\b(?:sdn\.?\s*bhd\.?|bhd\.?|berhad|plt|ltd\.?)$/i;
+  if (corporate.test(s)) s = s.replace(corporate, '').replace(/\s+(?:\(?m\)?|malaysia)$/i, '');
   // Names cut off by the bank mid-patronymic: "… DANIAL BI" (BIN/BINTI), "… A/" (A/L, A/P)
   s = s.replace(/\s+(?:b|bi|bin|bint|binti|bt|a\/?|a\/[lp])$/i, '');
-  s = s.replace(/[*_]+/g, ' ').replace(/\s*-\s*/g, ' ').replace(/\s*\/\s*/g, ' ');
+  s = s.replace(/[*_]+/g, ' ').replace(/\s*\/\s*/g, ' ');
+  // Hyphens: keep short brand prefixes ("7-ELEVEN", "K-MART"), split store codes ("KEDAI-ABC12")
+  s = s.replace(/(\S+?)\s*-\s*(?=\S)/g, (_m, left: string) => (left.length <= 2 ? `${left}-` : `${left} `));
   s = s.replace(/\s{2,}/g, ' ').trim();
   if (!s || s.length < 2 || NOT_A_NAME.test(s) || /^\d+$/.test(s)) return null;
   return s.slice(0, 80);
 }
 
 function pickCounterparty(text: string, type: 'income' | 'expense'): string | null {
-  const order = type === 'income' ? [FROM, BY, AT] : [AT, TO];
+  const order = type === 'income' ? [LABEL_FROM, FROM, BY, AT] : [LABEL_TO, AT, TO];
   for (const re of order) {
     const m = text.match(re);
     if (m) {
@@ -124,7 +132,8 @@ function genericDescription(text: string, type: 'income' | 'expense'): string | 
 // ── Main ───────────────────────────────────────────────────────────────────
 
 export function parseNotification(input: string): NotificationParseResult {
-  const text = input.replace(/\s+/g, ' ').trim();
+  // Line breaks end a phrase (titles, labelled fields) — keep them as " | " separators
+  const text = input.replace(/\s*[\r\n]+\s*/g, ' | ').replace(/[ \t]+/g, ' ').trim();
   if (!text) return { kind: 'ignored', reason: 'empty notification' };
 
   if (OTP.test(text)) return { kind: 'ignored', reason: 'security / OTP message' };
