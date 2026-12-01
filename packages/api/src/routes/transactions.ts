@@ -3,7 +3,10 @@ import { z } from 'zod';
 import { db } from '../db/index.js';
 import { transactions, categories, paymentMethods, settings } from '../db/schema.js';
 import { eq, and, desc, gte, lte, like, sql, isNotNull } from 'drizzle-orm';
-import { generateId, now, safeJsonParse } from '../utils/helpers.js';
+import { generateId, now, safeJsonParse, todayString, hashToken } from '../utils/helpers.js';
+import { parseNotification, senderPrefix } from '../services/notificationParser.js';
+import OpenAI from 'openai';
+import type { FastifyBaseLogger } from 'fastify';
 import { triggerWebhooks } from '../services/webhooks.js';
 import { applyRulesForNewTransaction, loadActiveRules, runRules, recordMatches } from '../services/automation.js';
 
@@ -82,6 +85,63 @@ const TransactionSchema = z.object({
   categoryId: z.string().optional().nullable(),
   paymentMethodId: z.string().optional().nullable(),
   tags: z.array(z.string()).default([]),
+  ...LocationFields,
+});
+
+type TransactionInput = z.infer<typeof TransactionSchema>;
+
+/** Insert a transaction the same way for every entry point: rules, location, webhooks. */
+async function createTransaction(userId: string, input: TransactionInput, extra: { importRef?: string } = {}) {
+  const id = generateId();
+  const ts = now();
+  const { tags: initialTags, categoryId: initialCatId, description, notes,
+    location, locationName, locationAddress, latitude, longitude, ...rest } = input;
+  const loc = resolveLocation({ location, locationName, locationAddress, latitude, longitude });
+
+  const userSetting = db.select({ currency: settings.currency }).from(settings).where(eq(settings.userId, userId)).get();
+  const txCurrency = input.currency || userSetting?.currency || 'USD';
+
+  // Run automation rules. Fields the user picked are respected unless a rule says to override.
+  const auto = applyRulesForNewTransaction(userId, {
+    description, notes: notes ?? null, amount: rest.amount, type: rest.type, currency: txCurrency,
+    categoryId: initialCatId ?? null, paymentMethodId: rest.paymentMethodId ?? null,
+    tags: initialTags ?? [], date: rest.date,
+  }, { category: !!initialCatId, paymentMethod: !!rest.paymentMethodId });
+  const d = auto.draft;
+
+  db.insert(transactions).values({
+    id,
+    userId,
+    ...rest,
+    ...loc,
+    importRef: extra.importRef ?? null,
+    description: d.description,
+    notes: d.notes ?? null,
+    type: d.type,
+    categoryId: d.categoryId ?? null,
+    paymentMethodId: d.paymentMethodId ?? null,
+    currency: txCurrency,
+    tags: JSON.stringify(d.tags),
+    createdAt: ts,
+    updatedAt: ts,
+  }).run();
+
+  const created = db.select().from(transactions).where(eq(transactions.id, id)).get()!;
+  await triggerWebhooks(userId, 'transaction.created', { ...created, tags: d.tags });
+  await auto.afterInsert(id);
+  return { ...created, tags: d.tags, appliedRules: auto.matched };
+}
+
+const FromNotificationSchema = z.object({
+  text: optText(4000),
+  title: optText(500),
+  body: optText(4000),
+  app: optText(100),
+  date: z.preprocess(blankToNull, z.string().regex(/^\d{4}-\d{2}-\d{2}/).nullish()),
+  categoryId: z.string().optional().nullable(),
+  paymentMethodId: z.string().optional().nullable(),
+  tags: z.array(z.string()).optional(),
+  dryRun: z.preprocess((v) => v === true || v === 'true' || v === 1 || v === '1', z.boolean()).optional(),
   ...LocationFields,
 });
 
@@ -231,46 +291,85 @@ const transactionRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.post('/', async (request, reply) => {
     const body = TransactionSchema.safeParse(request.body);
     if (!body.success) return reply.code(400).send({ error: 'Invalid input', details: body.error.flatten() });
+    return reply.code(201).send(await createTransaction(request.userId, body.data));
+  });
 
-    const id = generateId();
-    const ts = now();
-    const { tags: initialTags, categoryId: initialCatId, description, notes,
-      location, locationName, locationAddress, latitude, longitude, ...rest } = body.data;
-    const loc = resolveLocation({ location, locationName, locationAddress, latitude, longitude });
+  // POST /api/transactions/from-notification
+  // Raw bank / e-wallet notification in, transaction out. Parsed with rules first; the
+  // user's own AI provider is only consulted for messages the rules can't read.
+  fastify.post('/from-notification', async (request, reply) => {
+    const body = FromNotificationSchema.safeParse(request.body);
+    if (!body.success) return reply.code(400).send({ error: 'Invalid input', details: body.error.flatten() });
+    const input = body.data;
 
-    const userSetting = db.select({ currency: settings.currency }).from(settings).where(eq(settings.userId, request.userId)).get();
-    const defaultCurrency = userSetting?.currency || 'USD';
-    const txCurrency = body.data.currency || defaultCurrency;
+    const text = (input.text ?? [input.title, input.body].filter(Boolean).join('\n')).trim();
+    if (!text) return reply.code(400).send({ error: 'Send the notification as `text`, or as `title` and `body`.' });
 
-    // Run automation rules. Fields the user picked are respected unless a rule says to override.
-    const auto = applyRulesForNewTransaction(request.userId, {
-      description, notes: notes ?? null, amount: rest.amount, type: rest.type, currency: txCurrency,
-      categoryId: initialCatId ?? null, paymentMethodId: rest.paymentMethodId ?? null,
-      tags: initialTags ?? [], date: rest.date,
-    }, { category: !!initialCatId, paymentMethod: !!rest.paymentMethodId });
-    const d = auto.draft;
+    const userSetting = db.select().from(settings).where(eq(settings.userId, request.userId)).get();
+    const result = parseNotification(text);
+    if (result.kind === 'ignored') return reply.send({ status: 'ignored', reason: result.reason });
 
-    db.insert(transactions).values({
-      id,
-      userId: request.userId,
-      ...rest,
-      ...loc,
-      description: d.description,
-      notes: d.notes ?? null,
-      type: d.type,
-      categoryId: d.categoryId ?? null,
-      paymentMethodId: d.paymentMethodId ?? null,
-      currency: txCurrency,
-      tags: JSON.stringify(d.tags),
-      createdAt: ts,
-      updatedAt: ts,
-    }).run();
+    let parsedBy: 'rules' | 'ai' = 'rules';
+    let draft: { amount: number; type: 'income' | 'expense'; description: string | null; currency: string | null; date: string | null } | null =
+      result.kind === 'transaction'
+        ? { amount: result.amount, type: result.type, description: result.description, currency: result.currency, date: result.date }
+        : null;
 
-    const created = db.select().from(transactions).where(eq(transactions.id, id)).get()!;
-    await triggerWebhooks(request.userId, 'transaction.created', { ...created, tags: d.tags });
-    await auto.afterInsert(id);
+    // Rules unsure → ask the user's configured AI (if any)
+    if (!draft || !draft.description) {
+      const ai = await aiParseNotification(userSetting, text, input.app ?? null, request.log);
+      if (ai && !ai.isTransaction && !draft) {
+        return reply.send({ status: 'ignored', reason: 'not a completed transaction (AI)' });
+      }
+      if (ai?.isTransaction && (draft || ai.amount > 0)) {
+        parsedBy = 'ai';
+        draft = {
+          amount: draft?.amount ?? ai.amount,
+          type: draft?.type ?? ai.type,
+          description: ai.name || draft?.description || null,
+          currency: draft?.currency ?? ai.currency ?? null,
+          date: draft?.date ?? null,
+        };
+      }
+    }
+    if (!draft) {
+      request.log.info({ text }, 'from-notification: unrecognised');
+      return reply.send({ status: 'unrecognised', reason: 'Could not find a completed transaction in this notification.' });
+    }
 
-    return reply.code(201).send({ ...created, tags: d.tags, appliedRules: auto.matched });
+    const sender = input.app || senderPrefix(text);
+    const description = draft.description || `${sender ?? 'Card'} ${draft.type === 'income' ? 'payment received' : 'payment'}`;
+    const date = input.date?.slice(0, 10) ?? draft.date ?? todayString(userSetting?.timezone);
+
+    const tx: TransactionInput = {
+      type: draft.type,
+      amount: draft.amount,
+      currency: draft.currency ?? undefined,
+      description: description.slice(0, 500),
+      notes: text.slice(0, 2000),
+      date,
+      categoryId: input.categoryId ?? null,
+      paymentMethodId: input.paymentMethodId ?? null,
+      tags: input.tags ?? [],
+      location: input.location, locationName: input.locationName, locationAddress: input.locationAddress,
+      latitude: input.latitude, longitude: input.longitude,
+    };
+
+    if (input.dryRun) return reply.send({ status: 'preview', parsedBy, transaction: tx });
+
+    // Shortcuts automations can fire twice for one notification — swallow repeats for 10 minutes
+    const importRef = 'notif:' + hashToken(text.replace(/\s+/g, ' ').toLowerCase()).slice(0, 32);
+    const recentDup = db.select({ id: transactions.id }).from(transactions)
+      .where(and(
+        eq(transactions.userId, request.userId),
+        eq(transactions.importRef, importRef),
+        gte(transactions.createdAt, new Date(Date.now() - 10 * 60_000).toISOString()),
+      ))
+      .get();
+    if (recentDup) return reply.send({ status: 'duplicate', transactionId: recentDup.id });
+
+    const created = await createTransaction(request.userId, tx, { importRef });
+    return reply.code(201).send({ status: 'created', parsedBy, transaction: created });
   });
 
   // GET /api/transactions/:id
@@ -379,5 +478,50 @@ const transactionRoutes: FastifyPluginAsync = async (fastify) => {
     return reply.code(204).send();
   });
 };
+
+interface AiNotificationResult { isTransaction: boolean; name: string; amount: number; type: 'income' | 'expense'; currency: string | null }
+
+async function aiParseNotification(
+  userSetting: typeof settings.$inferSelect | undefined, text: string, app: string | null, log: FastifyBaseLogger,
+): Promise<AiNotificationResult | null> {
+  if (!userSetting?.aiApiKey || !userSetting.aiEndpoint || !userSetting.aiModel) return null;
+  try {
+    const client = new OpenAI({ apiKey: userSetting.aiApiKey, baseURL: userSetting.aiEndpoint, timeout: 20_000, maxRetries: 1 });
+    const res = await client.chat.completions.create({
+      model: userSetting.aiModel,
+      temperature: 0,
+      messages: [
+        {
+          role: 'system',
+          content: [
+            'You read bank and e-wallet push notifications and return ONLY a JSON object, no code fences:',
+            '{"isTransaction": boolean, "name": string, "amount": number, "type": "expense" | "income", "currency": string}',
+            'isTransaction is true only for a completed payment, purchase, transfer or money received. False for promotions, OTP/security codes, balance alerts, payment requests, pending or failed transactions.',
+            'name: the merchant, shop, person or service, 1-5 words. No amounts, dates, card/account numbers, reference IDs, or the bank\'s own name. Never copy the notification.',
+            'amount: plain positive number, the amount paid or received (never the balance).',
+            'type: "income" if money came in, otherwise "expense".',
+            'currency: ISO code, e.g. "MYR" for RM.',
+          ].join('\n'),
+        },
+        { role: 'user', content: `${app ? `App: ${app}\n` : ''}Notification:\n${text}` },
+      ],
+    });
+    const raw = res.choices[0]?.message?.content ?? '';
+    const json = raw.match(/\{[\s\S]*\}/)?.[0];
+    if (!json) return null;
+    const out = JSON.parse(json);
+    const amount = Number(String(out.amount ?? '').replace(/[^\d.]/g, ''));
+    return {
+      isTransaction: out.isTransaction === true || out.isTransaction === 'true',
+      name: typeof out.name === 'string' ? out.name.trim().slice(0, 120) : '',
+      amount: Number.isFinite(amount) ? amount : 0,
+      type: out.type === 'income' ? 'income' : 'expense',
+      currency: typeof out.currency === 'string' && /^[A-Z]{3}$/i.test(out.currency) ? out.currency.toUpperCase() : null,
+    };
+  } catch (err) {
+    log.warn({ err }, 'from-notification: AI fallback failed');
+    return null;
+  }
+}
 
 export default transactionRoutes;
