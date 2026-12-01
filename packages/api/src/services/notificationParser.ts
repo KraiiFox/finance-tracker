@@ -91,6 +91,8 @@ export function cleanMerchant(raw: string): string | null {
   s = s.replace(/[-\s*#/]+\d{5,}$/, ''); // trailing reference number
   s = s.replace(/\s+(?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{5,}$/, ''); // trailing mixed ref code: "GRAB*FOOD 8X2KQ"
   s = s.replace(/\s*\b(?:sdn\.?\s*bhd\.?|bhd\.?|berhad|plt|ltd\.?)$/i, '');
+  // Names cut off by the bank mid-patronymic: "… DANIAL BI" (BIN/BINTI), "… A/" (A/L, A/P)
+  s = s.replace(/\s+(?:b|bi|bin|bint|binti|bt|a\/?|a\/[lp])$/i, '');
   s = s.replace(/[*_]+/g, ' ').replace(/\s*-\s*/g, ' ').replace(/\s*\/\s*/g, ' ');
   s = s.replace(/\s{2,}/g, ' ').trim();
   if (!s || s.length < 2 || NOT_A_NAME.test(s) || /^\d+$/.test(s)) return null;
