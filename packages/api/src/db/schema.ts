@@ -65,6 +65,10 @@ export const transactions = sqliteTable('transactions', {
   description: text('description').notNull(),
   notes: text('notes'),
   importRef: text('import_ref'),
+  locationName: text('location_name'),
+  locationAddress: text('location_address'),
+  latitude: real('latitude'),
+  longitude: real('longitude'),
   date: text('date').notNull(),
   tags: text('tags').notNull().default('[]'), // JSON array
   createdAt: text('created_at').notNull(),

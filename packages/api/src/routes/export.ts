@@ -21,6 +21,10 @@ const exportRoutes: FastifyPluginAsync = async (fastify) => {
       description: transactions.description,
       notes: transactions.notes,
       category: categories.name,
+      locationName: transactions.locationName,
+      locationAddress: transactions.locationAddress,
+      latitude: transactions.latitude,
+      longitude: transactions.longitude,
       tags: transactions.tags,
       createdAt: transactions.createdAt,
     })

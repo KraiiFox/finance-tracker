@@ -256,7 +256,7 @@
   <div class="tx-toolbar filters-bar">
     <div class="input-wrapper filter-search">
       <svg class="input-icon-left" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" /></svg>
-      <input class="form-input has-icon-left" placeholder="Search description, notes..." bind:value={search} oninput={onSearchInput} />
+      <input class="form-input has-icon-left" placeholder="Search description, location..." bind:value={search} oninput={onSearchInput} />
     </div>
 
     <!-- Type -->
@@ -408,8 +408,16 @@
                       </span>
                       <div class="min-w-0">
                         <div class="tx-desc truncate">{tx.description}</div>
-                        {#if tx.notes || tx.tags.length > 0}
+                        {#if tx.notes || tx.tags.length > 0 || tx.locationName || tx.locationAddress}
                           <div class="tx-meta">
+                            {#if tx.locationName || tx.locationAddress}
+                              {@const placeLabel = tx.locationName || tx.locationAddress}
+                              {#if tx.latitude != null && tx.longitude != null}
+                                <a class="truncate tx-place" href={`https://maps.apple.com/?ll=${tx.latitude},${tx.longitude}&q=${encodeURIComponent(placeLabel ?? '')}`} target="_blank" rel="noopener noreferrer" title={tx.locationAddress ?? ''}>📍 {placeLabel}</a>
+                              {:else}
+                                <span class="truncate tx-place" title={tx.locationAddress ?? ''}>📍 {placeLabel}</span>
+                              {/if}
+                            {/if}
                             {#if tx.notes}<span class="truncate tx-notes">{tx.notes}</span>{/if}
                             {#each tx.tags as tag}
                               <button type="button" class="tag-chip" class:on={filterTags.includes(tag)} onclick={() => { filterTags = filterTags.includes(tag) ? filterTags.filter(t => t !== tag) : [...filterTags, tag]; }}>#{tag}</button>
@@ -666,6 +674,8 @@
   .tx-row td { border-bottom: 0; }
   .tx-desc { font-weight: 700; color: var(--color-text-primary); max-width: 420px; }
   .tx-meta { display: flex; align-items: center; gap: 6px; margin-top: 2px; min-width: 0; flex-wrap: wrap; }
+  .tx-place { font-size: 0.786rem; color: var(--color-text-muted); max-width: 200px; text-decoration: none; }
+  a.tx-place:hover { text-decoration: underline; }
   .tx-notes { font-size: 0.786rem; color: var(--color-text-muted); max-width: 260px; }
   .tag-chip {
     font-size: 0.75rem;

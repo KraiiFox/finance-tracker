@@ -52,12 +52,12 @@ const importRoutes: FastifyPluginAsync = async (fastify) => {
         currency: 'MYR',
         transactions: [
           {
-            date: '2025-08-11',
+            date: '2025-01-15',
             type: 'expense',
             amount: 9.9,
             currency: 'MYR',
             description: '7-Eleven',
-            reference: '2025081110110000010000TNGOW3',
+            reference: 'EXAMPLE-REF-0001',
             status: 'Success',
             notes: 'Payment',
             tags: ['tng-ewallet'],

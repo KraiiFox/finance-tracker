@@ -7,6 +7,71 @@ import { generateId, now, safeJsonParse } from '../utils/helpers.js';
 import { triggerWebhooks } from '../services/webhooks.js';
 import { applyRulesForNewTransaction, loadActiveRules, runRules, recordMatches } from '../services/automation.js';
 
+// Empty strings (common from iOS Shortcuts when a value is missing) count as "not provided".
+const blankToNull = (v: unknown) => (typeof v === 'string' && v.trim() === '' ? null : v);
+const coord = (min: number, max: number) =>
+  z.preprocess((v) => {
+    v = blankToNull(v);
+    return typeof v === 'string' ? Number(v.trim().replace(',', '.')) : v;
+  }, z.number().min(min).max(max).nullish());
+const optText = (max: number) => z.preprocess(blankToNull, z.string().trim().max(max).nullish());
+
+// `location` may be a nested object or a plain string (e.g. the multi-line address
+// iOS Shortcuts produces when a Location variable is inserted as text).
+const LocationObjectSchema = z.object({
+  name: optText(200),
+  address: optText(500),
+  latitude: coord(-90, 90),
+  lat: coord(-90, 90),
+  longitude: coord(-180, 180),
+  lng: coord(-180, 180),
+  lon: coord(-180, 180),
+}).passthrough();
+
+const LocationFields = {
+  locationName: optText(200),
+  locationAddress: optText(500),
+  latitude: coord(-90, 90),
+  longitude: coord(-180, 180),
+  location: z.preprocess(blankToNull, z.union([z.string().max(1000), LocationObjectSchema]).nullish()),
+};
+
+type LocationInput = {
+  locationName?: string | null; locationAddress?: string | null;
+  latitude?: number | null; longitude?: number | null;
+  location?: string | z.infer<typeof LocationObjectSchema> | null;
+};
+type LocationColumns = { locationName?: string | null; locationAddress?: string | null; latitude?: number | null; longitude?: number | null };
+
+/** Collapse the accepted location inputs into DB columns. Only keys the client sent are returned (PUT-safe). */
+function resolveLocation(input: LocationInput): LocationColumns {
+  const out: LocationColumns = {};
+  const loc = input.location;
+  if (loc === null) {
+    Object.assign(out, { locationName: null, locationAddress: null, latitude: null, longitude: null });
+  } else if (typeof loc === 'string') {
+    const lines = loc.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    // Shortcuts' text form is "Place name\nStreet\nCity…": first line is a usable name.
+    if (lines.length) {
+      out.locationName = lines[0].slice(0, 200);
+      out.locationAddress = lines.join(', ').slice(0, 500);
+    }
+  } else if (loc) {
+    if (loc.name !== undefined) out.locationName = loc.name;
+    if (loc.address !== undefined) out.locationAddress = loc.address;
+    const lat = loc.latitude ?? loc.lat;
+    const lng = loc.longitude ?? loc.lng ?? loc.lon;
+    if (lat !== undefined) out.latitude = lat;
+    if (lng !== undefined) out.longitude = lng;
+  }
+  // Flat fields win over the nested object.
+  if (input.locationName !== undefined) out.locationName = input.locationName;
+  if (input.locationAddress !== undefined) out.locationAddress = input.locationAddress;
+  if (input.latitude !== undefined) out.latitude = input.latitude;
+  if (input.longitude !== undefined) out.longitude = input.longitude;
+  return out;
+}
+
 const TransactionSchema = z.object({
   type: z.enum(['income', 'expense']),
   amount: z.number().positive(),
@@ -17,6 +82,7 @@ const TransactionSchema = z.object({
   categoryId: z.string().optional().nullable(),
   paymentMethodId: z.string().optional().nullable(),
   tags: z.array(z.string()).default([]),
+  ...LocationFields,
 });
 
 const transactionRoutes: FastifyPluginAsync = async (fastify) => {
@@ -43,7 +109,10 @@ const transactionRoutes: FastifyPluginAsync = async (fastify) => {
     if (query.paymentMethodId) conditions.push(eq(transactions.paymentMethodId, query.paymentMethodId));
     if (query.from) conditions.push(gte(transactions.date, query.from));
     if (query.to) conditions.push(lte(transactions.date, query.to));
-    if (query.search) conditions.push(like(transactions.description, `%${query.search}%`));
+    if (query.search) {
+      const term = `%${query.search}%`;
+      conditions.push(sql`(${transactions.description} LIKE ${term} OR ${transactions.locationName} LIKE ${term} OR ${transactions.locationAddress} LIKE ${term})`);
+    }
     if (query.minAmount !== undefined) conditions.push(gte(transactions.amount, query.minAmount));
     if (query.maxAmount !== undefined) conditions.push(lte(transactions.amount, query.maxAmount));
     if (query.tag) conditions.push(like(transactions.tags, `%${query.tag}%`));
@@ -65,6 +134,10 @@ const transactionRoutes: FastifyPluginAsync = async (fastify) => {
         notes: transactions.notes,
         date: transactions.date,
         tags: transactions.tags,
+        locationName: transactions.locationName,
+        locationAddress: transactions.locationAddress,
+        latitude: transactions.latitude,
+        longitude: transactions.longitude,
         categoryId: transactions.categoryId,
         categoryName: categories.name,
         categoryIcon: categories.icon,
@@ -108,7 +181,9 @@ const transactionRoutes: FastifyPluginAsync = async (fastify) => {
 
     const id = generateId();
     const ts = now();
-    const { tags: initialTags, categoryId: initialCatId, description, notes, ...rest } = body.data;
+    const { tags: initialTags, categoryId: initialCatId, description, notes,
+      location, locationName, locationAddress, latitude, longitude, ...rest } = body.data;
+    const loc = resolveLocation({ location, locationName, locationAddress, latitude, longitude });
 
     const userSetting = db.select({ currency: settings.currency }).from(settings).where(eq(settings.userId, request.userId)).get();
     const defaultCurrency = userSetting?.currency || 'USD';
@@ -126,6 +201,7 @@ const transactionRoutes: FastifyPluginAsync = async (fastify) => {
       id,
       userId: request.userId,
       ...rest,
+      ...loc,
       description: d.description,
       notes: d.notes ?? null,
       type: d.type,
@@ -159,6 +235,10 @@ const transactionRoutes: FastifyPluginAsync = async (fastify) => {
       notes: transactions.notes,
       date: transactions.date,
       tags: transactions.tags,
+      locationName: transactions.locationName,
+      locationAddress: transactions.locationAddress,
+      latitude: transactions.latitude,
+      longitude: transactions.longitude,
       createdAt: transactions.createdAt,
       updatedAt: transactions.updatedAt,
       paymentMethodName: paymentMethods.name,
@@ -198,7 +278,8 @@ const transactionRoutes: FastifyPluginAsync = async (fastify) => {
       (body.data.amount !== undefined && body.data.amount !== existing.amount) ||
       (body.data.type !== undefined && body.data.type !== existing.type);
 
-    const { tags, ...rest } = body.data;
+    const { tags, location, locationName, locationAddress, latitude, longitude, ...rest } = body.data;
+    const loc = resolveLocation({ location, locationName, locationAddress, latitude, longitude });
     let next = {
       description, notes: notes ?? null,
       type: (body.data.type ?? existing.type) as 'income' | 'expense',
@@ -217,6 +298,7 @@ const transactionRoutes: FastifyPluginAsync = async (fastify) => {
 
     db.update(transactions).set({
       ...rest,
+      ...loc,
       description: next.description,
       notes: next.notes,
       type: next.type,

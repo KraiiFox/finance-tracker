@@ -42,6 +42,11 @@
   let autoLog = $state(false);
   let notes = $state('');
   let tags = $state<string[]>([]);
+  let locationName = $state('');
+  let locationAddress = $state('');
+  let latitude = $state<number | null>(null);
+  let longitude = $state<number | null>(null);
+  let locating = $state(false);
   let showMoreDetails = $state(false);
 
   let saving = $state(false);
@@ -88,7 +93,11 @@
         paymentMethodId = transactionToEdit.paymentMethodId ?? '';
         notes = transactionToEdit.notes ?? '';
         tags = transactionToEdit.tags ? [...transactionToEdit.tags] : [];
-        showMoreDetails = !!(transactionToEdit.notes || (transactionToEdit.tags && transactionToEdit.tags.length > 0));
+        locationName = transactionToEdit.locationName ?? '';
+        locationAddress = transactionToEdit.locationAddress ?? '';
+        latitude = transactionToEdit.latitude ?? null;
+        longitude = transactionToEdit.longitude ?? null;
+        showMoreDetails = !!(transactionToEdit.notes || (transactionToEdit.tags && transactionToEdit.tags.length > 0) || transactionToEdit.locationName || transactionToEdit.locationAddress || transactionToEdit.latitude != null);
       } else if (billToEdit) {
         activeTab = 'bill';
         type = 'expense';
@@ -116,6 +125,10 @@
         paymentMethodId = '';
         notes = '';
         tags = [];
+        locationName = '';
+        locationAddress = '';
+        latitude = null;
+        longitude = null;
         showMoreDetails = false;
         currency = $settingsStore?.currency || 'USD';
       }
@@ -127,6 +140,31 @@
   let filteredCategories = $derived(
     categories.filter(c => c.type === type || c.type === 'both')
   );
+
+  function useCurrentLocation() {
+    if (!navigator.geolocation) {
+      toasts.warning('Location is not available in this browser');
+      return;
+    }
+    locating = true;
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        latitude = Math.round(pos.coords.latitude * 1e6) / 1e6;
+        longitude = Math.round(pos.coords.longitude * 1e6) / 1e6;
+        locating = false;
+      },
+      (err) => {
+        locating = false;
+        toasts.error('Could not get location', err.message);
+      },
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
+  }
+
+  function clearCoords() {
+    latitude = null;
+    longitude = null;
+  }
 
   async function handleSubmit() {
     if (!amount || parseFloat(amount) <= 0) {
@@ -152,6 +190,10 @@
           paymentMethodId: paymentMethodId || null,
           notes: notes.trim() || undefined,
           tags,
+          locationName: locationName.trim() || null,
+          locationAddress: locationAddress.trim() || null,
+          latitude,
+          longitude,
         };
 
         if (transactionToEdit) {
@@ -370,7 +412,7 @@
         class="toggle-details-btn"
         onclick={() => showMoreDetails = !showMoreDetails}
       >
-        <span>{showMoreDetails ? 'Hide' : 'Add'} Tags & Notes</span>
+        <span>{showMoreDetails ? 'Hide' : 'Add'} {activeTab === 'transaction' ? 'Tags, Notes & Location' : 'Notes'}</span>
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class:rotated={showMoreDetails}>
           <polyline points="6 9 12 15 18 9" />
         </svg>
@@ -395,6 +437,27 @@
               bind:value={notes}
             ></textarea>
           </div>
+
+          {#if activeTab === 'transaction'}
+            <div class="form-group">
+              <label class="form-label" for="tm-location">Location (optional)</label>
+              <input id="tm-location" class="form-input" placeholder="Place name, e.g. Blue Bottle Coffee" bind:value={locationName} maxlength="200" />
+              <input class="form-input location-address" placeholder="Address" aria-label="Location address" bind:value={locationAddress} maxlength="500" />
+              <div class="location-coords">
+                {#if latitude != null && longitude != null}
+                  <a class="coords-link" href={`https://maps.apple.com/?ll=${latitude},${longitude}&q=${encodeURIComponent(locationName || 'Transaction')}`} target="_blank" rel="noopener noreferrer">
+                    📍 {latitude.toFixed(5)}, {longitude.toFixed(5)}
+                  </a>
+                  <button type="button" class="coords-btn" onclick={clearCoords}>Clear</button>
+                {:else}
+                  <span class="text-muted">No coordinates</span>
+                {/if}
+                <button type="button" class="coords-btn locate" onclick={useCurrentLocation} disabled={locating}>
+                  {locating ? 'Locating…' : 'Use current location'}
+                </button>
+              </div>
+            </div>
+          {/if}
         </div>
       {/if}
     </div>
@@ -549,6 +612,29 @@
     gap: 12px;
     padding-top: 4px;
   }
+
+  .location-address { margin-top: 8px; }
+  .location-coords {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 8px;
+    font-size: 0.857rem;
+  }
+  .coords-link { color: var(--color-text-secondary, inherit); text-decoration: none; font-variant-numeric: tabular-nums; }
+  .coords-link:hover { text-decoration: underline; }
+  .coords-btn {
+    background: none;
+    border: 1px solid var(--color-border);
+    border-radius: 8px;
+    padding: 4px 10px;
+    color: inherit;
+    font-size: inherit;
+    cursor: pointer;
+  }
+  .coords-btn.locate { margin-left: auto; }
+  .coords-btn:disabled { opacity: 0.6; cursor: default; }
 
 
   @media (max-width: 520px) {

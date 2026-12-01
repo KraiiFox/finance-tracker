@@ -338,6 +338,10 @@ export interface Transaction {
   paymentMethodName?: string | null;
   paymentMethodIcon?: string | null;
   paymentMethodColor?: string | null;
+  locationName?: string | null;
+  locationAddress?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -352,6 +356,10 @@ export interface TransactionInput {
   categoryId?: string | null;
   paymentMethodId?: string | null;
   tags?: string[];
+  locationName?: string | null;
+  locationAddress?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
 }
 
 export interface TransactionQuery {
