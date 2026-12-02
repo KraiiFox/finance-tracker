@@ -5,6 +5,8 @@
   import { formatAmountWithConversion, toasts } from '$lib/stores';
   import { categoryIconEmoji } from './categoryIcons';
   import { appleMapsUrl } from '$lib/map';
+  import { page } from '$app/stores';
+  import { askAssistant } from '$lib/stores/assistant';
 
   interface Props {
     open: boolean;
@@ -14,6 +16,27 @@
     ondelete?: (tx: Transaction) => void;
   }
   let { open, transaction, onclose, onedit, ondelete }: Props = $props();
+
+  /** Hand this transaction to the assistant (not shown on the assistant page itself) */
+  function askAboutThis() {
+    if (!tx) return;
+    const amt = `${tx.currency} ${tx.amount.toFixed(2)}`;
+    const details = [
+      `${tx.type} of ${amt} on ${tx.date}`,
+      tx.categoryName ? `category ${tx.categoryName}` : 'no category',
+      tx.paymentMethodName ? `paid with ${tx.paymentMethodName}` : null,
+    ].filter(Boolean).join(', ');
+    askAssistant({
+      label: `${tx.description} · ${tx.type === 'income' ? '+' : '−'}${amt}`,
+      context: `my transaction "${tx.description}" (${details})`,
+      suggestions: [
+        'Is this unusual for me?',
+        'How often do I spend on this?',
+        'How much have I spent on this kind of thing this month?',
+      ],
+    });
+    onclose();
+  }
 
   // Keep showing the last transaction while the sheet animates closed
   let tx = $state<Transaction | null>(null);
@@ -140,6 +163,12 @@
             Open in Maps
           </a>
         {/if}
+        {#if !$page.url.pathname.startsWith('/ai')}
+          <button class="btn btn-secondary td-ask" onclick={askAboutThis}>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/></svg>
+            Ask AI
+          </button>
+        {/if}
         <span class="td-spacer"></span>
         {#if ondelete}
           <button class="btn btn-ghost td-delete" onclick={() => tx && ondelete?.(tx)}>Delete</button>
@@ -230,6 +259,8 @@
   .td-actions { display: flex; align-items: center; gap: 8px; margin-top: 20px; flex-wrap: wrap; }
   .td-spacer { flex: 1; }
   .td-delete { color: var(--color-expense); }
+  .td-ask { display: inline-flex; align-items: center; gap: 6px; }
+  .td-ask svg { color: var(--color-coral); }
   .td-delete:hover { background: var(--color-expense-subtle); color: var(--color-expense); }
 
   @media (max-width: 480px) {

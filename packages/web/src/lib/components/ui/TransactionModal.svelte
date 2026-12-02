@@ -7,6 +7,7 @@
   import type { Category, Transaction, RecurringBill, PaymentMethod } from '$lib/api/client';
   import { toasts, settings as settingsStore } from '$lib/stores';
   import { categoryIconEmoji } from './categoryIcons';
+  import { aiImportOpen } from '$lib/stores/assistant';
 
   interface Props {
     open: boolean;
@@ -55,6 +56,39 @@
   let loadingData = $state(false);
 
   let isEditing = $derived(!!(transactionToEdit || billToEdit));
+
+  // ── Quick entry: "lunch 12.50 grab yesterday" → filled-in form ──
+  let quickText = $state('');
+  let quickBusy = $state(false);
+  let quickFilled = $state(false);
+
+  async function fillFromText() {
+    const text = quickText.trim();
+    if (!text || quickBusy) return;
+    quickBusy = true;
+    try {
+      const { draft } = await api.transactions.parseText(text);
+      type = draft.type;
+      amount = String(draft.amount);
+      currency = draft.currency || currency;
+      description = draft.description;
+      date = draft.date;
+      // Only keep a category that fits the type
+      categoryId = draft.categoryId && categories.some((c) => c.id === draft.categoryId && (c.type === draft.type || c.type === 'both')) ? draft.categoryId : '';
+      if (draft.paymentMethodId) paymentMethodId = draft.paymentMethodId;
+      if (draft.notes) { notes = draft.notes; showMoreDetails = true; }
+      quickFilled = true;
+    } catch (err) {
+      toasts.error("Couldn't fill that in", err instanceof Error ? err.message : undefined);
+    } finally {
+      quickBusy = false;
+    }
+  }
+
+  function openImport() {
+    onclose();
+    aiImportOpen.set(true);
+  }
 
   async function fetchData() {
     try {
@@ -131,6 +165,8 @@
         longitude = null;
         showMoreDetails = false;
         currency = $settingsStore?.currency || 'USD';
+        quickText = '';
+        quickFilled = false;
       }
     } else if (!open) {
       wasOpen = false;
@@ -268,6 +304,35 @@
           </svg>
           Recurring Bill
         </button>
+      </div>
+    {/if}
+
+    <!-- Quick entry with AI -->
+    {#if !isEditing && activeTab === 'transaction'}
+      <div class="ai-quick">
+        <div class="ai-quick-box">
+          <svg class="ai-quick-ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/></svg>
+          <input
+            class="ai-quick-input"
+            placeholder="Type it: lunch 12.50 grab yesterday"
+            bind:value={quickText}
+            maxlength="500"
+            aria-label="Describe the transaction in your own words"
+            onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); fillFromText(); } }}
+          />
+          <button type="button" class="btn btn-secondary btn-sm ai-quick-btn" disabled={!quickText.trim() || quickBusy} onclick={fillFromText}>
+            {#if quickBusy}<LoadingSpinner size={13} color="currentColor" />{/if}
+            Fill in
+          </button>
+        </div>
+        <div class="ai-quick-foot">
+          {#if quickFilled}
+            <span class="ai-quick-done">Filled in from your note. Check it, then save.</span>
+          {:else}
+            <span></span>
+          {/if}
+          <button type="button" class="ai-quick-link" onclick={openImport}>Scan a receipt or statement</button>
+        </div>
       </div>
     {/if}
 
@@ -482,6 +547,22 @@
 </Modal>
 
 <style>
+  .ai-quick { display: flex; flex-direction: column; gap: 6px; }
+  .ai-quick-box {
+    display: flex; align-items: center; gap: 8px;
+    padding: 6px 6px 6px 14px; border-radius: 999px;
+    background: var(--color-bg-elevated);
+    transition: box-shadow 0.15s ease;
+  }
+  .ai-quick-box:focus-within { box-shadow: var(--ring); }
+  .ai-quick-ic { color: var(--color-coral); flex-shrink: 0; }
+  .ai-quick-input { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; font: inherit; font-size: 0.929rem; font-weight: 600; color: var(--color-text-primary); }
+  .ai-quick-input::placeholder { color: var(--color-text-muted); font-weight: 500; }
+  .ai-quick-btn { flex-shrink: 0; display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; }
+  .ai-quick-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 6px; font-size: 0.786rem; }
+  .ai-quick-done { color: var(--color-income); font-weight: 700; }
+  .ai-quick-link { font-weight: 700; color: var(--color-accent); }
+  .ai-quick-link:hover { text-decoration: underline; }
   .quick-add-container {
     display: flex;
     flex-direction: column;

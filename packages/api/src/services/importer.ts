@@ -1,5 +1,5 @@
 import { db } from '../db/index.js';
-import { transactions } from '../db/schema.js';
+import { transactions, categories, paymentMethods } from '../db/schema.js';
 import { eq, and } from 'drizzle-orm';
 import { generateId, now } from '../utils/helpers.js';
 import { loadActiveRules, runRules, recordMatches } from './automation.js';
@@ -17,6 +17,9 @@ export interface ImportRow {
   notes?: string | null;
   tags?: string[];
   walletBalance?: number | null;
+  /** Chosen during review; ignored unless it belongs to the user */
+  categoryId?: string | null;
+  paymentMethodId?: string | null;
 }
 
 export interface ParseError {
@@ -334,7 +337,11 @@ export async function importTransactions(userId: string, rows: ImportRow[], opti
 
   const rules = loadActiveRules(userId);
   const firedRules: string[] = [];
+  const ownCategories = new Set(db.select({ id: categories.id }).from(categories).where(eq(categories.userId, userId)).all().map((c) => c.id));
+  const ownPaymentMethods = new Set(db.select({ id: paymentMethods.id }).from(paymentMethods).where(eq(paymentMethods.userId, userId)).all().map((p) => p.id));
   for (const row of rows) {
+    const rowCategoryId = row.categoryId && ownCategories.has(row.categoryId) ? row.categoryId : null;
+    const rowPaymentMethodId = row.paymentMethodId && ownPaymentMethods.has(row.paymentMethodId) ? row.paymentMethodId : null;
     const normalized = {
       ...row,
       currency: (row.currency || defaultCurrency).toUpperCase(),
@@ -353,9 +360,9 @@ export async function importTransactions(userId: string, rows: ImportRow[], opti
 
     const autoRes = runRules(rules, {
       description: normalized.description, notes: normalized.notes ?? null, amount: normalized.amount,
-      type: normalized.type, currency: normalized.currency, categoryId: null,
-      paymentMethodId: options.paymentMethodId ?? null, tags, date: normalized.date,
-    }, { category: false, paymentMethod: !!options.paymentMethodId });
+      type: normalized.type, currency: normalized.currency, categoryId: rowCategoryId,
+      paymentMethodId: rowPaymentMethodId ?? options.paymentMethodId ?? null, tags, date: normalized.date,
+    }, { category: !!rowCategoryId, paymentMethod: !!(rowPaymentMethodId ?? options.paymentMethodId) });
     firedRules.push(...autoRes.matched.map((m) => m.id));
     const ad = autoRes.draft;
 

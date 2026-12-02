@@ -3,6 +3,7 @@
   import { api } from '$lib/api/client';
   import type { Budget, Category } from '$lib/api/client';
   import { toasts, formatCurrency, autoConvert, activeTargetCurrency, settings as settingsStore } from '$lib/stores';
+  import { askAssistant } from '$lib/stores/assistant';
   import Modal from '$lib/components/ui/Modal.svelte';
   import LoadingSpinner from '$lib/components/ui/LoadingSpinner.svelte';
   import BudgetModal from '$lib/components/ui/BudgetModal.svelte';
@@ -56,6 +57,21 @@
   }
 
   const periodLabels: Record<string, string> = { weekly: 'Weekly', monthly: 'Monthly', quarterly: 'Quarterly', yearly: 'Yearly' };
+  const periodNoun: Record<string, string> = { weekly: 'week', monthly: 'month', quarterly: 'quarter', yearly: 'year' };
+
+  function askAboutBudget(b: Budget) {
+    const cur = (b as any).currency ?? $settingsStore?.currency ?? '';
+    const noun = periodNoun[b.period] ?? 'period';
+    askAssistant({
+      label: `${b.name} · ${b.percentage}% used`,
+      context: `my "${b.name}" budget (${periodLabels[b.period]?.toLowerCase() ?? b.period}${b.categoryName ? `, category ${b.categoryName}` : ', all spending'}): ${cur} ${(b.spent ?? 0).toFixed(2)} spent of ${cur} ${b.amount.toFixed(2)} this ${noun}, ${b.percentage}% used`,
+      suggestions: [
+        `What is driving this budget this ${noun}?`,
+        `Will I stay within it this ${noun}?`,
+        'Where could I cut back?',
+      ],
+    });
+  }
 
   let fmtM = $derived.by(() => { $autoConvert; $activeTargetCurrency; return (n: number, c?: string) => formatCurrency(n, c || $settingsStore?.currency); });
   type B = Budget & { spent: number; percentage: number; remaining: number };
@@ -141,6 +157,9 @@
               {budget.percentage >= 100 ? 'Over' : fmtM(budget.remaining, (budget as any).currency)}
             </span>
             <span class="b-act">
+              <button class="icon-act ask" onclick={() => askAboutBudget(budget)} aria-label="Ask AI about {budget.name}" title="Ask AI">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/></svg>
+              </button>
               <button class="icon-act" onclick={() => openEdit(budget)} aria-label="Edit budget" title="Edit">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
               </button>
@@ -187,7 +206,7 @@
 
   .list-head, .b-row {
     display: grid;
-    grid-template-columns: minmax(0, 1.3fr) minmax(0, 1.4fr) 150px 110px 64px;
+    grid-template-columns: minmax(0, 1.3fr) minmax(0, 1.4fr) 150px 110px 100px;
     gap: 24px;
     align-items: center;
   }

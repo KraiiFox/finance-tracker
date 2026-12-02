@@ -123,6 +123,8 @@ export const api = {
     locations: (params: Record<string, string> = {}) =>
       request<LocatedTransactionsResponse>('GET', `/transactions/locations?${new URLSearchParams(params)}`),
     get: (id: string) => request<Transaction>('GET', `/transactions/${id}`),
+    /** Turn a quick note ("lunch 12.50 grab") into a draft transaction. Saves nothing. */
+    parseText: (text: string) => request<{ draft: DraftTransaction }>('POST', '/transactions/parse-text', { text }),
     create: (data: TransactionInput) => request<Transaction>('POST', '/transactions', data),
     update: (id: string, data: Partial<TransactionInput>) => request<Transaction>('PUT', `/transactions/${id}`, data),
     delete: (id: string) => request<void>('DELETE', `/transactions/${id}`),
@@ -318,6 +320,9 @@ export const api = {
       request<ParseImportResponse>('POST', '/import/parse', data),
     commit: (data: { transactions: ImportRow[]; options?: ImportOptions }) =>
       request<ImportCommitResponse>('POST', '/import/commit', data),
+    /** Read a receipt photo, PDF or pasted text with the user's AI model. Saves nothing. */
+    ai: (data: { kind: 'text'; text: string; name?: string } | { kind: 'image'; mime: string; data: string } | { kind: 'pdf'; data: string; name?: string }) =>
+      request<AiImportResponse>('POST', '/import/ai', data),
   },
 };
 
@@ -756,6 +761,8 @@ export interface ImportRow {
   notes?: string | null;
   tags?: string[];
   walletBalance?: number | null;
+  categoryId?: string | null;
+  paymentMethodId?: string | null;
 }
 
 export interface ParseImportResponse {
@@ -768,6 +775,29 @@ export interface ParseImportResponse {
   totals: { income: number; expense: number };
   transactions: Array<ImportRow & { duplicate: boolean }>;
   errors: Array<{ index: number; message: string }>;
+}
+
+/** A transaction the AI read from a note, receipt or statement, waiting for review */
+export interface DraftTransaction {
+  date: string;
+  type: 'income' | 'expense';
+  amount: number;
+  currency: string;
+  description: string;
+  notes: string | null;
+  tags: string[];
+  categoryId: string | null;
+  categoryName: string | null;
+  paymentMethodId: string | null;
+  paymentMethodName: string | null;
+}
+
+export interface AiImportResponse {
+  currency: string;
+  total: number;
+  duplicates: number;
+  totals: { income: number; expense: number };
+  transactions: Array<DraftTransaction & { duplicate: boolean }>;
 }
 
 export interface ImportOptions {

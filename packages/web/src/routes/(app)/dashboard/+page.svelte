@@ -11,6 +11,7 @@
   import CountUp from '$lib/components/ui/CountUp.svelte';
   import { chartTheme, baseTooltip } from '$lib/theme';
   import { auth } from '$lib/stores';
+  import { askAssistant } from '$lib/stores/assistant';
   import QuickAddModal from '$lib/components/ui/QuickAddModal.svelte';
   import TransactionDetailSheet from '$lib/components/ui/TransactionDetailSheet.svelte';
   import TransactionModal from '$lib/components/ui/TransactionModal.svelte';
@@ -418,10 +419,15 @@
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><path d="M12 16v-5M12 8h.01"/></svg>
                   {/if}
                 </span>
-                <div>
+                <div class="note-body">
                   <div class="note-title">{insight.title}</div>
                   <div class="note-msg">{insight.message}</div>
                 </div>
+                <button
+                  class="note-ask"
+                  onclick={() => askAssistant({ send: `Explain this from my dashboard, using my actual transactions, and tell me what I could do about it: "${insight.title}. ${insight.message}"` })}
+                  aria-label="Ask the assistant why: {insight.title}"
+                ><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/></svg>Why?</button>
               </li>
             {/each}
           </ul>
@@ -568,6 +574,17 @@
   .note.positive .note-ic { background: var(--color-income-subtle); color: var(--color-income); }
   .note.warning .note-ic { background: var(--color-warning-subtle); color: var(--color-warning); }
   .note-title { font-weight: 800; }
+  .note-body { flex: 1; min-width: 0; }
+  .note-ask {
+    flex-shrink: 0; align-self: center;
+    display: inline-flex; align-items: center; gap: 5px;
+    height: 28px; padding: 0 10px; border-radius: 999px;
+    font-size: 0.75rem; font-weight: 800;
+    background: var(--color-bg-elevated); color: var(--color-text-secondary);
+    transition: background-color 0.15s ease, color 0.15s ease;
+  }
+  .note-ask:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
+  .note-ask :global(svg) { color: var(--color-coral); }
   .note-msg { font-size: 0.893rem; color: var(--color-text-secondary); font-weight: 500; margin-top: 1px; }
 
   @media (max-width: 1100px) { .dash-grid { grid-template-columns: 1fr; } }

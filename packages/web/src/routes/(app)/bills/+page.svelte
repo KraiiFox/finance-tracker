@@ -3,6 +3,7 @@
   import { api } from '$lib/api/client';
   import type { RecurringBill, Category } from '$lib/api/client';
   import { toasts, formatCurrency, autoConvert, activeTargetCurrency, settings as settingsStore } from '$lib/stores';
+  import { askAssistant } from '$lib/stores/assistant';
   import Modal from '$lib/components/ui/Modal.svelte';
   import LoadingSpinner from '$lib/components/ui/LoadingSpinner.svelte';
   import TransactionModal from '$lib/components/ui/TransactionModal.svelte';
@@ -112,6 +113,17 @@
   let sortedActive = $derived([...activeBills].sort((a, b) => a.nextDueDate.localeCompare(b.nextDueDate)));
   let nextBill = $derived(sortedActive[0]);
   let fmtM = $derived.by(() => { $autoConvert; $activeTargetCurrency; return (n: number, c?: string) => formatCurrency(n, c || $settingsStore?.currency); });
+  function askAboutBill(b: RecurringBill) {
+    askAssistant({
+      label: `${b.name} · ${b.currency} ${b.amount.toFixed(2)} ${frequencyLabels[b.frequency]?.toLowerCase() ?? b.frequency}`,
+      context: `my recurring bill "${b.name}" (${b.currency} ${b.amount.toFixed(2)}, ${frequencyLabels[b.frequency]?.toLowerCase() ?? b.frequency}, next due ${b.nextDueDate}${b.categoryName ? `, category ${b.categoryName}` : ''}${b.isActive ? '' : ', paused'})`,
+      suggestions: [
+        'How much does this cost me per year?',
+        'Has the amount changed over time?',
+        'Have I paid it on time recently?',
+      ],
+    });
+  }
   function mon(d: string) { return new Date(d + 'T00:00:00').toLocaleDateString(undefined, { month: 'short' }); }
   function day(d: string) { return new Date(d + 'T00:00:00').getDate(); }
 </script>
@@ -143,6 +155,9 @@
           Mark paid
         </button>
       {/if}
+      <button class="icon-act ask" onclick={() => askAboutBill(bill)} title="Ask AI" aria-label="Ask AI about {bill.name}">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/></svg>
+      </button>
       <button class="icon-act" onclick={() => openEdit(bill)} title="Edit" aria-label="Edit bill">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
       </button>
@@ -299,7 +314,7 @@
   .status.paused { color: var(--color-text-muted); }
 
   .bill-amt { text-align: right; font-size: 1rem; font-weight: 800; font-variant-numeric: tabular-nums; }
-  .bill-acts { display: flex; align-items: center; justify-content: flex-end; gap: 2px; min-width: 190px; }
+  .bill-acts { display: flex; align-items: center; justify-content: flex-end; gap: 2px; min-width: 224px; }
   .pay-btn { margin-right: 6px; }
   .pay-btn svg { color: var(--color-income); }
   .icon-act {

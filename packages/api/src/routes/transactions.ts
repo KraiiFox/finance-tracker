@@ -6,6 +6,7 @@ import { eq, and, desc, gte, lte, like, sql, isNotNull } from 'drizzle-orm';
 import { generateId, now, safeJsonParse, todayString, hashToken } from '../utils/helpers.js';
 import { parseNotification, senderPrefix } from '../services/notificationParser.js';
 import OpenAI from 'openai';
+import { extractTransactions } from '../services/aiExtract.js';
 import { guardedAgent, userMayReachPrivate } from '../services/outbound.js';
 import { decryptField, aiKeyContext } from '../services/fieldCrypto.js';
 import type { FastifyBaseLogger } from 'fastify';
@@ -301,6 +302,17 @@ const transactionRoutes: FastifyPluginAsync = async (fastify) => {
   // POST /api/transactions/from-notification
   // Raw bank / e-wallet notification in, transaction out. Parsed with rules first; the
   // user's own AI provider is only consulted for messages the rules can't read.
+  // POST /api/transactions/parse-text — turn a quick note ("lunch 12.50 grab") into a draft. Saves nothing.
+  fastify.post('/parse-text', async (request, reply) => {
+    const body = z.object({ text: z.string().trim().min(1).max(500) }).safeParse(request.body);
+    if (!body.success) return reply.code(400).send({ error: 'Type a short note, e.g. "lunch 12.50 yesterday"' });
+    const result = await extractTransactions(request.userId, { mode: 'note', text: body.data.text });
+    if (!result.ok) return reply.code(result.code).send({ error: result.error });
+    const draft = result.transactions[0];
+    if (!draft) return reply.code(422).send({ error: "Couldn't find an amount and description in that. Try e.g. \"coffee 4.50 yesterday\"." });
+    return reply.send({ draft });
+  });
+
   fastify.post('/from-notification', async (request, reply) => {
     const body = FromNotificationSchema.safeParse(request.body);
     if (!body.success) return reply.code(400).send({ error: 'Invalid input', details: body.error.flatten() });

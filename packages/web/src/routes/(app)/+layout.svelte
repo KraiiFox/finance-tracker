@@ -2,6 +2,8 @@
   import { goto } from '$app/navigation';
   import { auth } from '$lib/stores';
   import AppShell from '$lib/components/layout/AppShell.svelte';
+  import AiImportModal from '$lib/components/ui/AiImportModal.svelte';
+  import { aiImportOpen } from '$lib/stores/assistant';
 
   let { children } = $props();
 
@@ -20,4 +22,5 @@
   <AppShell>
     {@render children()}
   </AppShell>
+  <AiImportModal open={$aiImportOpen} onclose={() => aiImportOpen.set(false)} />
 {/if}

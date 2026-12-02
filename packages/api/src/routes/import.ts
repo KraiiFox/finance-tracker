@@ -10,6 +10,7 @@ import {
   isDuplicate,
   type ImportRow,
 } from '../services/importer.js';
+import { extractTransactions, pdfToText } from '../services/aiExtract.js';
 
 const ImportRowSchema = z.object({
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
@@ -22,6 +23,8 @@ const ImportRowSchema = z.object({
   notes: z.string().max(2000).nullish(),
   tags: z.array(z.string()).default([]),
   walletBalance: z.number().nullish(),
+  categoryId: z.string().max(64).nullish(),
+  paymentMethodId: z.string().max(64).nullish(),
 });
 
 const importRoutes: FastifyPluginAsync = async (fastify) => {
@@ -108,6 +111,49 @@ const importRoutes: FastifyPluginAsync = async (fastify) => {
       totals,
       transactions,
       errors: result.errors.slice(0, 100),
+    });
+  });
+
+  // POST /api/import/ai — read a receipt photo, PDF or pasted text with the user's AI model.
+  // Returns drafts for review (same shape as /parse); nothing is saved.
+  fastify.post('/ai', { bodyLimit: 15 * 1024 * 1024 }, async (request, reply) => {
+    const body = z.discriminatedUnion('kind', [
+      z.object({ kind: z.literal('text'), text: z.string().trim().min(1).max(200_000), name: z.string().max(200).optional() }),
+      z.object({ kind: z.literal('image'), mime: z.enum(['image/jpeg', 'image/png', 'image/webp', 'image/gif']), data: z.string().min(1) }),
+      z.object({ kind: z.literal('pdf'), data: z.string().min(1), name: z.string().max(200).optional() }),
+    ]).safeParse(request.body);
+    if (!body.success) return reply.code(400).send({ error: 'Unsupported file. Use a photo (JPG, PNG, WebP), a PDF, or paste the text.' });
+
+    let result;
+    if (body.data.kind === 'image') {
+      result = await extractTransactions(request.userId, { mode: 'image', mime: body.data.mime, base64: body.data.data });
+    } else {
+      let text = body.data.kind === 'text' ? body.data.text : '';
+      if (body.data.kind === 'pdf') {
+        try {
+          text = await pdfToText(Buffer.from(body.data.data, 'base64'));
+        } catch (err) {
+          request.log.warn({ err }, 'import/ai: PDF read failed');
+          return reply.code(422).send({ error: 'That PDF could not be read. It may be damaged or password-protected.' });
+        }
+        if (!text) return reply.code(422).send({ error: 'This PDF has no text in it (it may be a scan). Upload a photo or screenshot of it instead.' });
+      }
+      result = await extractTransactions(request.userId, { mode: 'document', text, sourceName: body.data.name });
+    }
+    if (!result.ok) return reply.code(result.code).send({ error: result.error });
+
+    const keys = loadExistingKeys(request.userId);
+    const transactions = result.transactions.map((tx) => ({ ...tx, duplicate: isDuplicate(tx, keys) }));
+    const totals = transactions.reduce(
+      (acc, tx) => { if (tx.type === 'income') acc.income += tx.amount; else acc.expense += tx.amount; return acc; },
+      { income: 0, expense: 0 },
+    );
+    return reply.send({
+      currency: result.currency,
+      total: transactions.length,
+      duplicates: transactions.filter((t) => t.duplicate).length,
+      totals,
+      transactions,
     });
   });
 

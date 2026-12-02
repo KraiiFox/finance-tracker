@@ -9,6 +9,7 @@
   import TransactionDetailSheet from '$lib/components/ui/TransactionDetailSheet.svelte';
   import TransactionModal from '$lib/components/ui/TransactionModal.svelte';
   import { setAiCardActions } from '$lib/components/ui/aiCardActions';
+  import { takePendingAsk, type AssistantAsk } from '$lib/stores/assistant';
 
   type ChatToolCall = { cardId?: string; name: string; args: any; result: any; pending?: boolean };
   type ChatMessage = {
@@ -89,9 +90,20 @@
     editingLast = false;
   }
 
+  /** Something the user pressed "Ask AI" on elsewhere in the app */
+  let askContext = $state<AssistantAsk | null>(null);
+
   onMount(() => {
-    checkSetup();
+    const ask = takePendingAsk();
+    const setup = checkSetup();
     loadConversations();
+    if (ask?.send) {
+      const question = ask.context ? `About ${ask.context}:\n${ask.send}` : ask.send;
+      setup.then(() => runTurn(question));
+    } else if (ask?.context) {
+      askContext = ask;
+      tick().then(() => taEl?.focus());
+    }
   });
 
   // ── Sending ────────────────────────────────────────────────────
@@ -209,8 +221,12 @@
   }
 
   function sendMessage() {
-    const msg = inputMessage.trim();
+    let msg = inputMessage.trim();
     if (!msg || sending) return;
+    if (askContext?.context) {
+      msg = `About ${askContext.context}:\n${msg}`;
+      askContext = null;
+    }
     inputMessage = '';
     const retry = editingLast;
     editingLast = false;
@@ -593,7 +609,7 @@
               </div>
               <a class="btn btn-primary btn-sm" href="/settings">Open Settings</a>
             </div>
-          {:else}
+          {:else if !askContext}
             <div class="starters">
               {#each starters as s, i}
                 <button class="starter" onclick={() => ask(s.text)} style="animation-delay:{120 + i * 50}ms" disabled={aiStatus === 'checking'}>
@@ -685,6 +701,24 @@
     <div class="sr-only" aria-live="polite">{announcement}</div>
 
     <div class="composer-wrap">
+      {#if askContext}
+        <div class="ask-ctx">
+          <div class="ask-chip">
+            {@render Icon('tag', 13)}
+            <span class="truncate">About: {askContext.label ?? askContext.context}</span>
+            <button onclick={() => (askContext = null)} aria-label="Remove this context">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+            </button>
+          </div>
+          {#if askContext.suggestions?.length}
+            <div class="ask-sugs">
+              {#each askContext.suggestions as q}
+                <button class="ask-sug" disabled={aiStatus === 'missing'} onclick={() => ask(q)}>{q}</button>
+              {/each}
+            </div>
+          {/if}
+        </div>
+      {/if}
       {#if editingLast}
         <div class="edit-bar">
           {@render Icon('edit', 13)}
@@ -909,6 +943,25 @@
 
   /* Composer */
   .composer-wrap { padding: 12px 22px 16px; }
+  .ask-ctx { max-width: 820px; margin: 0 auto 10px; display: flex; flex-direction: column; gap: 8px; }
+  .ask-chip {
+    align-self: flex-start; max-width: 100%;
+    display: inline-flex; align-items: center; gap: 8px;
+    height: 30px; padding: 0 6px 0 12px; border-radius: 999px;
+    background: var(--color-accent-subtle); color: var(--color-accent);
+    font-size: 0.821rem; font-weight: 800;
+  }
+  .ask-chip button { width: 22px; height: 22px; border-radius: 50%; display: flex; align-items: center; justify-content: center; flex-shrink: 0; color: inherit; }
+  .ask-chip button:hover { background: var(--color-bg-card); }
+  .ask-sugs { display: flex; flex-wrap: wrap; gap: 6px; }
+  .ask-sug {
+    padding: 6px 12px; border-radius: 999px;
+    background: var(--color-bg-elevated); color: var(--color-text-primary);
+    font-size: 0.821rem; font-weight: 700;
+    transition: background-color 0.15s ease;
+  }
+  .ask-sug:hover:not(:disabled) { background: var(--color-bg-hover); }
+  .ask-sug:disabled { opacity: 0.6; }
   .edit-bar {
     display: flex; align-items: center; gap: 8px;
     max-width: 820px; margin: 0 auto 8px; padding: 0 8px;
