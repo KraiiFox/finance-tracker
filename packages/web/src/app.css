@@ -1019,7 +1019,8 @@ button { -webkit-tap-highlight-color: transparent; }
 .auth-feat-icon { width: 18px; height: 18px; color: var(--color-coral); flex-shrink: 0; margin-top: 2px; }
 .auth-feat-text { font-size: 0.964rem; color: rgba(255, 255, 255, 0.72); line-height: 1.5; }
 .auth-feat-text strong { display: block; color: #fff; font-weight: 700; margin-bottom: 1px; }
-.auth-hero-foot { color: rgba(255, 255, 255, 0.6); font-size: 0.857rem; display: flex; align-items: center; gap: 8px; }
+/* Centre the headline in the space below the brand, clear of the decorative circle */
+.auth-hero-headline { margin: auto 0; padding-bottom: 110px; }
 .auth-pane {
   display: flex;
   flex-direction: column;
@@ -1085,16 +1086,6 @@ button { -webkit-tap-highlight-color: transparent; }
 .auth-footer { text-align: center; font-size: 0.857rem; color: var(--color-text-muted); margin-top: 28px; }
 .auth-footer a { color: var(--color-accent); font-weight: 500; }
 .auth-footer a:hover { text-decoration: underline; text-underline-offset: 3px; }
-.auth-secure-note {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  margin-top: 24px;
-  font-size: 0.786rem;
-  color: var(--color-text-muted);
-}
-.auth-secure-note svg { width: 13px; height: 13px; }
 .auth-closed {
   text-align: center;
   padding: 28px;

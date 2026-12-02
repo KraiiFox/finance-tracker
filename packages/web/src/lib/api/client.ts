@@ -1,17 +1,18 @@
 const API_BASE = '/api';
 
-let accessToken: string | null = typeof window !== 'undefined' ? localStorage.getItem('ft_token') : null;
+// The access token is kept in memory only — never in localStorage, where any
+// injected script could read it. After a reload it is restored from the
+// httpOnly refresh-token cookie via /auth/refresh.
+let accessToken: string | null = null;
 let refreshPromise: Promise<string | null> | null = null;
+
+// Clean up tokens persisted by older versions of the app.
+if (typeof window !== 'undefined') {
+  try { localStorage.removeItem('ft_token'); } catch {}
+}
 
 export function setAccessToken(token: string | null) {
   accessToken = token;
-  if (typeof window !== 'undefined') {
-    if (token) {
-      localStorage.setItem('ft_token', token);
-    } else {
-      localStorage.removeItem('ft_token');
-    }
-  }
 }
 
 export function getAccessToken(): string | null {

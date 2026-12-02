@@ -9,6 +9,8 @@ import { generateId, now, startOfPeriod, endOfPeriod, addPeriod, todayString } f
 import { triggerWebhooks } from '../services/webhooks.js';
 import { getUserCurrency, sumIntoCurrency } from '../services/currency.js';
 import OpenAI from 'openai';
+import { guardedAgent, userMayReachPrivate } from '../services/outbound.js';
+import { decryptField, aiKeyContext, FieldDecryptionError } from '../services/fieldCrypto.js';
 
 function getSystemPrompt(userCurrency: string, todayDate: string, userTimezone: string) {
   return `You are an advanced, autonomous personal finance manager embedded in a secure financial tracking application.
@@ -1126,12 +1128,24 @@ const aiRoutes: FastifyPluginAsync = async (fastify) => {
       return reply.code(400).send({ error: 'AI is not configured. Please set up your AI provider in Settings.' });
     }
 
+    let aiApiKey: string;
+    try {
+      aiApiKey = decryptField(userSettings.aiApiKey, aiKeyContext(request.userId))!;
+    } catch (err) {
+      if (err instanceof FieldDecryptionError) {
+        return reply.code(500).send({ error: 'Your saved AI API key could not be decrypted. Please re-enter it in Settings.' });
+      }
+      throw err;
+    }
+
     const userCurrency = await getUserCurrency(request.userId);
     const systemPrompt = getSystemPrompt(userCurrency, todayString(userSettings.timezone), userSettings.timezone || 'UTC');
 
     const openai = new OpenAI({
-      apiKey: userSettings.aiApiKey,
+      apiKey: aiApiKey,
       baseURL: userSettings.aiEndpoint,
+      // SSRF guard: checks the real IP at connect time (incl. redirects)
+      httpAgent: guardedAgent(userSettings.aiEndpoint, userMayReachPrivate(request.userId)),
     });
 
     let conversation = body.data.conversationId
@@ -1263,6 +1277,16 @@ const aiRoutes: FastifyPluginAsync = async (fastify) => {
       return reply.code(400).send({ error: 'AI is not configured. Please set up your AI provider in Settings.' });
     }
 
+    let aiApiKey: string;
+    try {
+      aiApiKey = decryptField(userSettings.aiApiKey, aiKeyContext(request.userId))!;
+    } catch (err) {
+      if (err instanceof FieldDecryptionError) {
+        return reply.code(500).send({ error: 'Your saved AI API key could not be decrypted. Please re-enter it in Settings.' });
+      }
+      throw err;
+    }
+
     const userCurrency = await getUserCurrency(request.userId);
     const systemPrompt = getSystemPrompt(userCurrency, todayString(userSettings.timezone), userSettings.timezone || 'UTC');
 
@@ -1292,8 +1316,10 @@ const aiRoutes: FastifyPluginAsync = async (fastify) => {
 
     try {
       const openai = new OpenAI({
-        apiKey: userSettings.aiApiKey,
+        apiKey: aiApiKey,
         baseURL: userSettings.aiEndpoint,
+        // SSRF guard: checks the real IP at connect time (incl. redirects)
+        httpAgent: guardedAgent(userSettings.aiEndpoint, userMayReachPrivate(request.userId)),
       });
 
       let conversation = body.data.conversationId

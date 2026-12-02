@@ -51,17 +51,7 @@
 
     window.addEventListener('click', handleStandaloneClick);
 
-    // If token exists in localStorage, initialize in-memory access token immediately
-    const savedToken = typeof window !== 'undefined' ? localStorage.getItem('ft_token') : null;
-    if (savedToken) {
-      setAccessToken(savedToken);
-      try {
-        const s = await api.settings.get();
-        settings.set(s);
-      } catch {}
-    }
-
-    // Try token refresh in background
+    // Restore the in-memory access token from the httpOnly refresh cookie.
     try {
       const res = await api.auth.refresh();
       if (res?.accessToken) {
@@ -72,13 +62,11 @@
           const s = await api.settings.get();
           settings.set(s);
         } catch {}
-      } else if (!savedToken) {
+      } else {
         auth.setUser(null, null);
       }
     } catch {
-      if (!savedToken) {
-        auth.setUser(null, null);
-      }
+      auth.setUser(null, null);
     }
 
     return () => {

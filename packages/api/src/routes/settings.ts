@@ -4,6 +4,8 @@ import { db } from '../db/index.js';
 import { settings, transactions, recurringBills } from '../db/schema.js';
 import { eq } from 'drizzle-orm';
 import { now } from '../utils/helpers.js';
+import { validateOutboundUrl } from '../services/outbound.js';
+import { encryptField, aiKeyContext } from '../services/fieldCrypto.js';
 
 const SettingsSchema = z.object({
   currency: z.string().min(1).max(10).optional(),
@@ -39,6 +41,17 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
     // If aiApiKey is '***masked***', don't update it
     const updateData = { ...body.data };
     if (updateData.aiApiKey === '***masked***') delete updateData.aiApiKey;
+    // Encrypt the AI provider key at rest
+    else if (typeof updateData.aiApiKey === 'string') {
+      updateData.aiApiKey = updateData.aiApiKey.trim()
+        ? encryptField(updateData.aiApiKey.trim(), aiKeyContext(request.userId))
+        : null;
+    }
+
+    if (updateData.aiEndpoint) {
+      const urlError = await validateOutboundUrl(updateData.aiEndpoint, request.role === 'admin' || process.env.ALLOW_PRIVATE_OUTBOUND === 'true');
+      if (urlError) return reply.code(400).send({ error: `AI endpoint rejected: ${urlError}` });
+    }
 
     db.update(settings).set({ ...updateData, updatedAt: now() }).where(eq(settings.userId, request.userId)).run();
 

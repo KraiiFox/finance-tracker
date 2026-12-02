@@ -6,6 +6,8 @@ import { eq, and, desc, gte, lte, like, sql, isNotNull } from 'drizzle-orm';
 import { generateId, now, safeJsonParse, todayString, hashToken } from '../utils/helpers.js';
 import { parseNotification, senderPrefix } from '../services/notificationParser.js';
 import OpenAI from 'openai';
+import { guardedAgent, userMayReachPrivate } from '../services/outbound.js';
+import { decryptField, aiKeyContext } from '../services/fieldCrypto.js';
 import type { FastifyBaseLogger } from 'fastify';
 import { triggerWebhooks } from '../services/webhooks.js';
 import { applyRulesForNewTransaction, loadActiveRules, runRules, recordMatches } from '../services/automation.js';
@@ -490,7 +492,15 @@ async function aiParseNotification(
 ): Promise<AiNotificationResult | null> {
   if (!userSetting?.aiApiKey || !userSetting.aiEndpoint || !userSetting.aiModel) return null;
   try {
-    const client = new OpenAI({ apiKey: userSetting.aiApiKey, baseURL: userSetting.aiEndpoint, timeout: 20_000, maxRetries: 1 });
+    // Key is encrypted at rest; requests go through the SSRF guard like the AI assistant
+    const apiKey = decryptField(userSetting.aiApiKey, aiKeyContext(userSetting.userId))!;
+    const client = new OpenAI({
+      apiKey,
+      baseURL: userSetting.aiEndpoint,
+      httpAgent: guardedAgent(userSetting.aiEndpoint, userMayReachPrivate(userSetting.userId)),
+      timeout: 20_000,
+      maxRetries: 1,
+    });
     const res = await client.chat.completions.create({
       model: userSetting.aiModel,
       temperature: 0,

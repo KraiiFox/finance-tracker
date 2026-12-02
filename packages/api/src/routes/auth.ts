@@ -122,14 +122,14 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
     if (!user) {
       // Timing-safe: still hash to prevent username enumeration
       await argon2.hash('dummy');
-      return reply.code(401).send({ error: 'Invalid credentials' });
+      return reply.code(401).send({ error: 'Incorrect username or password.' });
     }
 
     const valid = await argon2.verify(user.passwordHash, body.data.password);
-    if (!valid) return reply.code(401).send({ error: 'Invalid credentials' });
+    if (!valid) return reply.code(401).send({ error: 'Incorrect username or password.' });
 
     if (user.isActive === false) {
-      return reply.code(401).send({ error: 'Your account has been disabled by the administrator' });
+      return reply.code(401).send({ error: 'This account has been turned off. Ask the person who runs this app to turn it back on.' });
     }
 
     const accessToken = fastify.jwt.sign(

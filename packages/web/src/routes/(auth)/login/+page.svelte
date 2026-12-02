@@ -23,6 +23,15 @@
     }
   });
 
+  function friendlyError(err: unknown, fallback: string): string {
+    const msg = err instanceof Error ? err.message : '';
+    if (!msg || /^HTTP \d+/.test(msg) || /failed to fetch|networkerror/i.test(msg)) {
+      return "Can't reach the server right now. Please try again.";
+    }
+    if (/rate limit/i.test(msg)) return 'Too many attempts. Please wait a minute and try again.';
+    return msg || fallback;
+  }
+
   async function handleLogin(e: Event) {
     e.preventDefault();
     if (!username || !password) return;
@@ -39,7 +48,7 @@
       toasts.success('Welcome back', res.user.displayName);
       goto('/dashboard');
     } catch (err: unknown) {
-      error = err instanceof Error ? err.message : 'Login failed';
+      error = friendlyError(err, "Couldn't sign you in. Please try again.");
     } finally {
       loading = false;
     }
@@ -59,7 +68,7 @@
 
       <div class="auth-hero-headline">
         <h1>Personal finance,<br />intelligently tracked.</h1>
-        <p>A private, self-hosted manager for your money — your data never leaves your server.</p>
+        <p>A private, self-hosted manager for your money — your data is stored on your own server, not someone else&rsquo;s cloud.</p>
         <div class="auth-hero-feats">
           <div class="auth-feat">
             <svg class="auth-feat-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M3 9h18M9 21V9" /></svg>
@@ -79,16 +88,12 @@
             <svg class="auth-feat-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 3" /></svg>
             <div class="auth-feat-text">
               <strong>Never miss a bill</strong>
-              Recurring bills logged automatically on their due dates.
+              Upcoming bills at a glance, with the option to log them automatically when they&rsquo;re due.
             </div>
           </div>
         </div>
       </div>
 
-      <div class="auth-hero-foot">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" /></svg>
-        Passwords protected with Argon2id
-      </div>
     </div>
 
     <!-- Login form pane -->
@@ -96,7 +101,7 @@
       <div class="auth-pane-inner">
         <div class="auth-title">
           <h1>Welcome back</h1>
-          <p>Sign in to continue to your account.</p>
+          <p>Sign in to your account.</p>
         </div>
 
         {#if error}
@@ -112,7 +117,6 @@
                 id="username"
                 type="text"
                 class="form-input auth-input"
-                placeholder="Enter your username"
                 bind:value={username}
                 autocomplete="username"
                 bind:this={usernameEl}
@@ -129,7 +133,6 @@
                 id="password"
                 type={showPassword ? 'text' : 'password'}
                 class="form-input auth-input"
-                placeholder="Enter your password"
                 bind:value={password}
                 autocomplete="current-password"
                 required
@@ -157,14 +160,9 @@
 
         {#if allowRegistration}
           <p class="auth-footer">
-            Don&rsquo;t have an account? <a href="/register">Sign up</a>
+            New here? <a href="/register">Create an account</a>
           </p>
         {/if}
-
-        <div class="auth-secure-note">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" /></svg>
-          Encrypted at rest · Local-first by design
-        </div>
       </div>
     </div>
   </div>

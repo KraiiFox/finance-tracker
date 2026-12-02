@@ -26,8 +26,16 @@
   async function handleRegister(e: Event) {
     e.preventDefault();
     if (!username || !password) return;
+    if (username.length < 3) {
+      error = 'Your username needs at least 3 characters.';
+      return;
+    }
+    if (!/^[a-zA-Z0-9_-]+$/.test(username)) {
+      error = 'Usernames can only use letters, numbers, dashes and underscores.';
+      return;
+    }
     if (password.length < 8) {
-      error = 'Password must be at least 8 characters';
+      error = 'Your password needs at least 8 characters.';
       return;
     }
     loading = true;
@@ -45,10 +53,19 @@
         const s = await api.settings.get();
         settings.set(s);
       } catch {}
-      toasts.success('Account created!', `Welcome, ${res.user.displayName}`);
+      toasts.success('Account created', `Welcome, ${res.user.displayName}`);
       goto('/dashboard');
     } catch (err: unknown) {
-      error = err instanceof Error ? err.message : 'Registration failed';
+      const msg = err instanceof Error ? err.message : '';
+      if (!msg || /^HTTP \d+/.test(msg) || /failed to fetch|networkerror/i.test(msg)) {
+        error = "Can't reach the server right now. Please try again.";
+      } else if (msg === 'Invalid input') {
+        error = 'Please check your details and try again.';
+      } else if (msg === 'Username is already taken') {
+        error = 'That username is taken. Please choose another one.';
+      } else {
+        error = msg;
+      }
     } finally {
       loading = false;
     }
@@ -74,23 +91,19 @@
             <svg class="auth-feat-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12" /><path d="M5 10l7 7 7-7" /><path d="M5 21h14" /></svg>
             <div class="auth-feat-text">
               <strong>Start in minutes</strong>
-              Set up categories and import your spending right away.
+              Set up your categories and import past spending from a CSV or JSON file.
             </div>
           </div>
           <div class="auth-feat">
             <svg class="auth-feat-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" /><circle cx="12" cy="7" r="4" /></svg>
             <div class="auth-feat-text">
-              <strong>Built for one user or a family</strong>
-              Admin-managed accounts with per-user control.
+              <strong>Built for one person or a family</strong>
+              Everyone gets their own account and data, managed by an admin.
             </div>
           </div>
         </div>
       </div>
 
-      <div class="auth-hero-foot">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" /></svg>
-        Passwords protected with Argon2id
-      </div>
     </div>
 
     <!-- Registration pane -->
@@ -98,8 +111,8 @@
       <div class="auth-pane-inner">
         {#if allowRegistration}
           <div class="auth-title">
-            <h1>Create your account</h1>
-            <p>Start tracking your expenses and recurring bills.</p>
+            <h1>Create an account</h1>
+            <p>You can change your name and email later in Settings.</p>
           </div>
 
           {#if error}
@@ -115,7 +128,6 @@
                   id="reg-username"
                   type="text"
                   class="form-input auth-input"
-                  placeholder="Choose a username"
                   bind:value={username}
                   autocomplete="username"
                   bind:this={usernameEl}
@@ -125,7 +137,7 @@
             </div>
 
             <div>
-              <label class="form-label" for="reg-name">Display name <span class="text-muted" style="font-weight:400;">(optional)</span></label>
+              <label class="form-label" for="reg-name">Name <span class="text-muted" style="font-weight:400;">(optional)</span></label>
               <div class="auth-field">
                 <svg class="auth-field-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4" /><path d="M4 21v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1" /></svg>
                 <input
@@ -181,8 +193,8 @@
             <div class="auth-closed-icon">
               <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" /></svg>
             </div>
-            <h2>Registration is closed</h2>
-            <p>New accounts are currently disabled on this instance. Ask an administrator to create an account for you.</p>
+            <h2>Sign-ups are turned off</h2>
+            <p>Ask the person who runs this app to create an account for you.</p>
             <p style="margin-top:18px;"><a href="/login" style="color:var(--color-accent);font-weight:500;">← Back to sign in</a></p>
           </div>
         {/if}

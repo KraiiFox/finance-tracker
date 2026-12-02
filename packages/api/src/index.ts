@@ -14,6 +14,7 @@ import { seedDefaultUser } from './db/seed.js';
 import authPlugin from './plugins/auth.js';
 import monitorPlugin from './plugins/monitor.js';
 import { startScheduler } from './services/scheduler.js';
+import { initFieldCrypto, encryptLegacyPlaintext } from './services/fieldCrypto.js';
 
 import authRoutes from './routes/auth.js';
 import userRoutes from './routes/users.js';
@@ -38,14 +39,33 @@ const isProduction = process.env.NODE_ENV === 'production';
 const JWT_SECRET = process.env.JWT_SECRET ?? (isProduction ? '' : 'CHANGE_THIS_SECRET_IN_PRODUCTION_USE_ENV_VAR');
 const COOKIE_SECRET = process.env.COOKIE_SECRET ?? (isProduction ? '' : 'CHANGE_THIS_COOKIE_SECRET_IN_PRODUCTION');
 
-if (isProduction && (!JWT_SECRET || JWT_SECRET === 'CHANGE_THIS_SECRET_IN_PRODUCTION_USE_ENV_VAR' || JWT_SECRET === 'changeme')) {
-  console.error('FATAL ERROR: JWT_SECRET environment variable is missing or using an insecure default in production mode.');
-  process.exit(1);
+// Reject missing, short, or well-known placeholder secrets (including the
+// values shipped in .env.example and docker-compose.yml) in production.
+const KNOWN_PLACEHOLDER_SECRETS = new Set([
+  'CHANGE_THIS_SECRET_IN_PRODUCTION_USE_ENV_VAR',
+  'CHANGE_THIS_COOKIE_SECRET_IN_PRODUCTION',
+  'your-super-secret-jwt-key-change-in-production-minimum-32-chars',
+  'your-cookie-secret-change-in-production-minimum-32-chars',
+  'changeme',
+]);
+
+function secretProblem(value: string): string | null {
+  if (!value) return 'is missing';
+  if (KNOWN_PLACEHOLDER_SECRETS.has(value) || /change[-_ ]?(me|this|in[-_ ]production)/i.test(value)) {
+    return 'is a placeholder value';
+  }
+  if (value.length < 32) return 'is shorter than 32 characters';
+  return null;
 }
 
-if (isProduction && (!COOKIE_SECRET || COOKIE_SECRET === 'CHANGE_THIS_COOKIE_SECRET_IN_PRODUCTION' || COOKIE_SECRET === 'changeme')) {
-  console.error('FATAL ERROR: COOKIE_SECRET environment variable is missing or using an insecure default in production mode.');
-  process.exit(1);
+for (const [name, value] of [['JWT_SECRET', JWT_SECRET], ['COOKIE_SECRET', COOKIE_SECRET]] as const) {
+  const problem = secretProblem(value);
+  if (!problem) continue;
+  if (isProduction) {
+    console.error(`FATAL ERROR: ${name} ${problem}. Generate one with: openssl rand -base64 48`);
+    process.exit(1);
+  }
+  console.warn(`WARNING: ${name} ${problem}. Anyone who knows it can forge login sessions — set a random value before exposing this server.`);
 }
 
 async function buildApp() {
@@ -165,6 +185,10 @@ async function main() {
   try {
     // Run migrations before anything else so the schema is ready
     await runMigrations();
+
+    // Field-level encryption for secrets at rest; encrypt any legacy plaintext
+    initFieldCrypto();
+    encryptLegacyPlaintext();
 
     // Seed initial user if not exists
     const initUsername = process.env.INIT_USERNAME ?? 'admin';

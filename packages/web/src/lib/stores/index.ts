@@ -3,17 +3,14 @@ import type { User, Settings, AnalyticsSummary, Transaction, RecurringBill, Budg
 
 // Auth store
 function createAuthStore() {
+  // Only the (non-secret) profile is cached so the shell can render instantly;
+  // the access token lives in memory (see $lib/api/client).
   let initialUser: User | null = null;
-  let initialToken: string | null = null;
 
   if (typeof window !== 'undefined') {
     try {
       const savedUser = localStorage.getItem('ft_user');
-      const savedToken = localStorage.getItem('ft_token');
-      if (savedUser && savedToken) {
-        initialUser = JSON.parse(savedUser);
-        initialToken = savedToken;
-      }
+      if (savedUser) initialUser = JSON.parse(savedUser);
     } catch {}
   }
 
@@ -21,18 +18,16 @@ function createAuthStore() {
     user: User | null;
     token: string | null;
     loading: boolean;
-  }>({ user: initialUser, token: initialToken, loading: false });
+  }>({ user: initialUser, token: null, loading: false });
 
   return {
     subscribe,
     setUser: (user: User | null, token: string | null) => {
       if (typeof window !== 'undefined') {
-        if (user && token) {
+        if (user) {
           localStorage.setItem('ft_user', JSON.stringify(user));
-          localStorage.setItem('ft_token', token);
         } else {
           localStorage.removeItem('ft_user');
-          localStorage.removeItem('ft_token');
         }
       }
       set({ user, token, loading: false });
@@ -41,7 +36,6 @@ function createAuthStore() {
     logout: () => {
       if (typeof window !== 'undefined') {
         localStorage.removeItem('ft_user');
-        localStorage.removeItem('ft_token');
       }
       set({ user: null, token: null, loading: false });
     },
