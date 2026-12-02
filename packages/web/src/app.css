@@ -1112,3 +1112,6 @@ button { -webkit-tap-highlight-color: transparent; }
   .auth-hero { display: none; }
   .auth-pane { padding: 40px 24px; }
 }
+
+/* Dark map: recolour the light OpenStreetMap tiles (no official dark style) */
+.leaflet-tile-pane .map-tiles-dark { filter: invert(1) hue-rotate(180deg) brightness(0.92) contrast(0.88) saturate(0.6); }

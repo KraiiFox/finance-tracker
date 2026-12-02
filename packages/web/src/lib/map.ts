@@ -1,16 +1,18 @@
 // Shared Leaflet bits for the Map page and the mini maps in transaction details.
 
-export const TILE_URLS = {
-  light: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
-  dark: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
-} as const;
+// OpenStreetMap's standard tiles: free, no API key (CARTO's basemaps now require
+// one). Their usage policy asks for visible attribution and light, interactive
+// use — fine for a personal app. There is no official dark style, so dark mode
+// recolours the same tiles with a CSS filter (see .map-tiles-dark in app.css).
+export const TILE_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 
-export const TILE_OPTIONS = {
-  subdomains: 'abcd',
-  maxZoom: 20,
-  attribution:
-    '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions" target="_blank" rel="noopener">CARTO</a>',
-};
+export function tileOptions(theme: 'light' | 'dark') {
+  return {
+    maxZoom: 19,
+    className: theme === 'dark' ? 'map-tiles-dark' : 'map-tiles-light',
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors',
+  };
+}
 
 export function safeColor(c: string | null | undefined, fallback: string) {
   return c && /^#[0-9a-f]{3,8}$/i.test(c) ? c : fallback;

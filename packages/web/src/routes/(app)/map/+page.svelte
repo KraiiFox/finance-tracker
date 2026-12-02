@@ -12,7 +12,7 @@
   import CountUp from '$lib/components/ui/CountUp.svelte';
   import { categoryIconEmoji } from '$lib/components/ui/categoryIcons';
   import { page } from '$app/stores';
-  import { TILE_URLS, TILE_OPTIONS, safeColor, cssVar, pinSvg, loadLeaflet } from '$lib/map';
+  import { TILE_URL, tileOptions, safeColor, cssVar, pinSvg, loadLeaflet } from '$lib/map';
 
   // ── Filters ──
   type Period = '30d' | '90d' | 'ytd' | '12m' | 'all';
@@ -273,7 +273,7 @@
   function setTiles(t: 'light' | 'dark') {
     if (!L || !map) return;
     tiles?.remove();
-    tiles = L.tileLayer(TILE_URLS[t], TILE_OPTIONS).addTo(map);
+    tiles = L.tileLayer(TILE_URL, tileOptions(t)).addTo(map);
   }
 
   function esc(s: string) {

@@ -3,7 +3,7 @@
   import { onMount, onDestroy } from 'svelte';
   import type { Map as LMap, TileLayer, Marker } from 'leaflet';
   import { theme } from '$lib/theme';
-  import { TILE_URLS, TILE_OPTIONS, safeColor, cssVar, pinSvg, loadLeaflet } from '$lib/map';
+  import { TILE_URL, tileOptions, safeColor, cssVar, pinSvg, loadLeaflet } from '$lib/map';
 
   interface Props {
     latitude: number;
@@ -49,7 +49,7 @@
       keyboard: false,
     });
     map.attributionControl.setPrefix(false);
-    tiles = L.tileLayer(TILE_URLS[$theme], TILE_OPTIONS).addTo(map);
+    tiles = L.tileLayer(TILE_URL, tileOptions($theme)).addTo(map);
     draw();
     ready = true;
     // The sheet animates in; re-measure once it has its final size
@@ -65,7 +65,7 @@
     const t = $theme;
     if (!ready || !L || !map) return;
     tiles?.remove();
-    tiles = L.tileLayer(TILE_URLS[t], TILE_OPTIONS).addTo(map);
+    tiles = L.tileLayer(TILE_URL, tileOptions(t)).addTo(map);
     draw();
   });
 
