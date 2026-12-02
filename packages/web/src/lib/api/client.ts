@@ -135,7 +135,7 @@ export const api = {
     create: (data: BillInput) => request<RecurringBill>('POST', '/bills', data),
     update: (id: string, data: Partial<BillInput>) => request<RecurringBill>('PUT', `/bills/${id}`, data),
     delete: (id: string) => request<void>('DELETE', `/bills/${id}`),
-    markPaid: (id: string, date?: string) => request<{ bill: RecurringBill; transactionId: string }>('POST', `/bills/${id}/mark-paid`, { date }),
+    markPaid: (id: string, paidDate?: string) => request<{ bill: RecurringBill; transactionId: string }>('POST', `/bills/${id}/pay`, { paidDate }),
   },
 
   // Categories
