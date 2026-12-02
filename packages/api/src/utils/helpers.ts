@@ -99,3 +99,33 @@ export function safeJsonParse<T>(val: unknown, fallback: T): T {
     return fallback;
   }
 }
+
+/**
+ * Start/end dates (YYYY-MM-DD, inclusive) of the period containing `today`.
+ * Works on calendar dates only, so the result never shifts a day because of
+ * the server's UTC offset (unlike `startOfPeriod(...).toISOString()`).
+ * Weeks start on Sunday, matching startOfPeriod.
+ */
+export function periodBounds(period: string, today: string = todayString()): { start: string; end: string } {
+  const [y, m, d] = today.split('-').map(Number);
+  const fmt = (dt: Date) => dt.toISOString().slice(0, 10);
+  const utc = (yy: number, mm: number, dd: number) => new Date(Date.UTC(yy, mm, dd));
+  switch (period) {
+    case 'weekly': {
+      const start = utc(y, m - 1, d);
+      start.setUTCDate(start.getUTCDate() - start.getUTCDay());
+      const end = new Date(start);
+      end.setUTCDate(end.getUTCDate() + 6);
+      return { start: fmt(start), end: fmt(end) };
+    }
+    case 'quarterly': {
+      const q = Math.floor((m - 1) / 3) * 3;
+      return { start: fmt(utc(y, q, 1)), end: fmt(utc(y, q + 3, 0)) };
+    }
+    case 'yearly':
+      return { start: `${y}-01-01`, end: `${y}-12-31` };
+    case 'monthly':
+    default:
+      return { start: fmt(utc(y, m - 1, 1)), end: fmt(utc(y, m, 0)) };
+  }
+}

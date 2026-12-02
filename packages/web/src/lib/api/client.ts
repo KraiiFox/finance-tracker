@@ -185,7 +185,8 @@ export const api = {
     chatStream: async (
       message: string,
       conversationId: string | undefined,
-      onEvent: (evt: { type: string; data: any }) => void
+      onEvent: (evt: { type: string; data: any }) => void,
+      opts: { retry?: boolean; signal?: AbortSignal } = {}
     ) => {
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
       if (accessToken) headers['Authorization'] = `Bearer ${accessToken}`;
@@ -194,7 +195,8 @@ export const api = {
         method: 'POST',
         headers,
         credentials: 'include',
-        body: JSON.stringify({ message, conversationId }),
+        body: JSON.stringify({ message, conversationId, retry: opts.retry || undefined }),
+        signal: opts.signal,
       });
 
       if (!res.ok) {
@@ -235,6 +237,12 @@ export const api = {
     conversations: () => request<AiConversation[]>('GET', '/ai/conversations'),
     getConversation: (id: string) => request<AiConversationDetail>('GET', `/ai/conversations/${id}`),
     deleteConversation: (id: string) => request<void>('DELETE', `/ai/conversations/${id}`),
+    renameConversation: (id: string, title: string) =>
+      request<{ id: string; title: string }>('PATCH', `/ai/conversations/${id}`, { title }),
+    /** Confirm or cancel a change the assistant proposed */
+    resolveAction: (conversationId: string, cardId: string, decision: 'confirm' | 'cancel') =>
+      request<{ toolCall: { cardId: string; name: string; args: any; result: any } }>(
+        'POST', `/ai/conversations/${conversationId}/actions/${encodeURIComponent(cardId)}`, { decision }),
   },
 
   // Settings

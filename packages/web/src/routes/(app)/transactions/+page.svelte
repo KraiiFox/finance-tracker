@@ -20,18 +20,21 @@
   let pageSize = $state(50);
 
   // Filters & Sorting
-  let search = $state($page.url.searchParams.get('search') ?? '');
-  let filterType = $state('');
+  // Filters can arrive in the URL, e.g. from the assistant's "View all in Transactions" link
+  const initialParams = $page.url.searchParams;
+  const param = (k: string) => initialParams.get(k) ?? '';
+  let search = $state(param('search'));
+  let filterType = $state(['income', 'expense'].includes(param('type')) ? param('type') : '');
   let filterCategory = $state('');
   let filterPaymentMethod = $state('');
-  let filterFrom = $state('');
-  let filterTo = $state('');
-  let minAmount = $state('');
-  let maxAmount = $state('');
-  let filterTags = $state<string[]>([]);
+  let filterFrom = $state(param('from'));
+  let filterTo = $state(param('to'));
+  let minAmount = $state(param('minAmount'));
+  let maxAmount = $state(param('maxAmount'));
+  let filterTags = $state<string[]>(param('tag') ? [param('tag')] : []);
   let sortBy = $state<'date_desc' | 'date_asc' | 'amount_desc' | 'amount_asc'>('date_desc');
-  let datePreset = $state('all');
-  let showAdvancedFilters = $state(false);
+  let datePreset = $state(param('from') || param('to') ? 'custom' : 'all');
+  let showAdvancedFilters = $state(!!(param('from') || param('to') || param('minAmount') || param('maxAmount') || param('category') || param('paymentMethod')));
   let currentPage = $state(1);
 
   // Modal state
@@ -120,6 +123,11 @@
     ]);
     categories = cats;
     paymentMethodsList = pms;
+    // Category / payment method come in the URL by name
+    const catName = param('category').toLowerCase();
+    if (catName) filterCategory = cats.find((c) => c.name.toLowerCase() === catName)?.id ?? cats.find((c) => c.name.toLowerCase().includes(catName))?.id ?? '';
+    const pmName = param('paymentMethod').toLowerCase();
+    if (pmName) filterPaymentMethod = pms.find((m) => m.name.toLowerCase() === pmName)?.id ?? pms.find((m) => m.name.toLowerCase().includes(pmName))?.id ?? '';
     await load();
   });
 

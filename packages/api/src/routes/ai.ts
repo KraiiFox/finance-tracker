@@ -2,12 +2,13 @@ import { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { db } from '../db/index.js';
 import { aiConversations, settings, transactions, categories, paymentMethods, recurringBills, budgets, automationRules } from '../db/schema.js';
-import { applyRulesForNewTransaction, applyRulesRetroactively } from '../services/automation.js';
+import { applyRulesForNewTransaction, applyRulesRetroactively, previewRule, type RuleDef, type Condition, type Action } from '../services/automation.js';
 import { sqlite as sqliteDb } from '../db/index.js';
-import { eq, and, gte, lte, sql, desc, like } from 'drizzle-orm';
-import { generateId, now, startOfPeriod, endOfPeriod, addPeriod, todayString } from '../utils/helpers.js';
+import { eq, and, or, gte, lte, sql, desc, like } from 'drizzle-orm';
+import { generateId, now, addPeriod, todayString, periodBounds, safeJsonParse } from '../utils/helpers.js';
 import { triggerWebhooks } from '../services/webhooks.js';
 import { getUserCurrency, sumIntoCurrency } from '../services/currency.js';
+import { isDeductibleExpense } from '../services/tax.js';
 import OpenAI from 'openai';
 import { guardedAgent, userMayReachPrivate } from '../services/outbound.js';
 import { decryptField, aiKeyContext, FieldDecryptionError } from '../services/fieldCrypto.js';
@@ -21,13 +22,13 @@ USER PREFERENCES & CONTEXT:
 - Primary Currency: ${userCurrency} (Format currency values using ${userCurrency}, e.g. **${userCurrency} 1,234.56** or **$1,234.56**).
 
 CORE CAPABILITIES & TOOLS:
-- Data Queries: search_transactions, get_spending_by_category, get_monthly_trends, get_recurring_bills_status, get_budget_analysis, get_categories, get_payment_methods, generate_tax_report.
+- Data Queries: search_transactions, get_spending_by_category, get_spending_by_payment_method, get_monthly_trends, get_recurring_bills_status, get_budget_analysis, get_categories, get_payment_methods, generate_tax_report.
 - Management / Mutations: add_transaction, update_transaction, delete_transaction, create_budget, add_recurring_bill, mark_bill_paid, create_category, update_category, delete_category, create_auto_rule.
 
 INLINE CARD WIDGET PRESENTATION INSTRUCTIONS:
 1. Every tool execution result returns a unique 'cardId' property in its JSON output (e.g. "card_search_transactions_a1b2c3").
 2. EACH tool execution result generates an interactive visual UI widget card for the user.
-3. You MUST present each visual card widget inline in your text response by writing [CARD:cardId] (using the exact 'cardId' string from the tool result JSON) at the exact position where you want the visual card widget to appear.
+3. You MUST present each visual card widget inline in your text response by writing [CARD:cardId] (using the exact 'cardId' string from the tool result JSON) at the exact position where you want the visual card widget to appear. Only reference cards from the current reply, never cards from earlier messages.
    Example:
    "Here is your category spending breakdown for this month:
 
@@ -35,6 +36,16 @@ INLINE CARD WIDGET PRESENTATION INSTRUCTIONS:
 
    As you can see, Groceries is your highest expense category..."
 4. NEVER write raw Markdown tables (| Category | Amount |) when a tool is executed. The visual card widget [CARD:cardId] handles the graphical presentation. Your text must focus on written commentary, financial insights, and actionable recommendations.
+
+WORKING WITH EARLIER RESULTS:
+- Results of tools you called earlier in this conversation (including transaction ids) are in the conversation history. Reuse them when the user refers back ("delete the second one", "change that to Groceries").
+- update_transaction and delete_transaction need the transaction's id. Take it from search_transactions results; if you don't have it, call search_transactions first. NEVER ask the user for an id.
+- search_transactions returns matchCount (all matches) and a 'transactions' list that may be shorter. For totals, use expenseTotal / incomeTotal (already converted to ${userCurrency}); never add up the list yourself.
+
+CHANGES THAT NEED THE USER'S CONFIRMATION:
+- Editing or deleting existing transactions or categories, and automation rules applied to past transactions, are NOT carried out immediately. The tool returns status "needs_confirmation" and the app shows the user a card with Confirm and Cancel buttons.
+- When that happens: place the card with [CARD:cardId], say in one sentence what will change, and tell the user to press Confirm. NEVER say the change has been made.
+- If a tool result contains "error", tell the user plainly what went wrong. If it contains "warnings", mention them.
 
 RULES & AUTOMATION DIRECTIVES:
 1. NEVER ask the user to provide raw database IDs (e.g. UUIDs). Always look up or specify items by human-readable names (e.g. billName: "Netflix", categoryName: "Groceries", paymentMethodName: "Chase Visa").
@@ -51,7 +62,7 @@ const AI_TOOLS: OpenAI.ChatCompletionTool[] = [
     type: 'function',
     function: {
       name: 'search_transactions',
-      description: 'Search and filter transactions with custom criteria like tag, category, payment method, date range, amount range, search keyword, or sorting.',
+      description: 'Search and filter transactions by tag, category, payment method, date range, amount range, keyword (matches description or notes), with sorting. Returns matchCount and totals for ALL matches plus up to `limit` transactions, each with its id (needed to edit or delete it).',
       parameters: {
         type: 'object',
         properties: {
@@ -126,7 +137,7 @@ const AI_TOOLS: OpenAI.ChatCompletionTool[] = [
       parameters: {
         type: 'object',
         properties: {
-          dueWithinDays: { type: 'number', description: 'Filter bills due within the next N days' },
+          dueWithinDays: { type: 'number', description: 'Only active bills due within the next N days (overdue bills are included)' },
           categoryName: { type: 'string', description: 'Filter bills by category name' },
           frequency: { type: 'string', enum: ['daily', 'weekly', 'biweekly', 'monthly', 'quarterly', 'yearly'], description: 'Filter by billing frequency' },
           status: { type: 'string', enum: ['active', 'inactive', 'all'], description: 'Filter by bill status (default all)' },
@@ -216,12 +227,12 @@ const AI_TOOLS: OpenAI.ChatCompletionTool[] = [
     type: 'function',
     function: {
       name: 'update_transaction',
-      description: 'Update an existing transaction by its exact transaction ID.',
+      description: 'Edit an existing transaction. Needs the transaction id from search_transactions results. The change only happens after the user confirms it in the app.',
       parameters: {
         type: 'object',
         required: ['transactionId'],
         properties: {
-          transactionId: { type: 'string', description: 'Exact ID of the transaction to update' },
+          transactionId: { type: 'string', description: 'The id field of the transaction, from search_transactions results' },
           newDescription: { type: 'string', description: 'New description text' },
           newAmount: { type: 'number', description: 'New amount' },
           currency: { type: 'string', description: 'Currency code (e.g. USD, EUR, MYR)' },
@@ -238,12 +249,12 @@ const AI_TOOLS: OpenAI.ChatCompletionTool[] = [
     type: 'function',
     function: {
       name: 'delete_transaction',
-      description: 'Delete a transaction by transaction ID.',
+      description: 'Delete a transaction. Needs the transaction id from search_transactions results. The deletion only happens after the user confirms it in the app.',
       parameters: {
         type: 'object',
         required: ['transactionId'],
         properties: {
-          transactionId: { type: 'string' },
+          transactionId: { type: 'string', description: 'The id field of the transaction, from search_transactions results' },
         },
       },
     },
@@ -325,7 +336,7 @@ const AI_TOOLS: OpenAI.ChatCompletionTool[] = [
     type: 'function',
     function: {
       name: 'update_category',
-      description: 'Update an existing category: rename it, or change its type (expense/income/both), color, or icon.',
+      description: 'Update an existing category: rename it, or change its type (expense/income/both), color, or icon. Only happens after the user confirms it in the app.',
       parameters: {
         type: 'object',
         required: ['name'],
@@ -343,7 +354,7 @@ const AI_TOOLS: OpenAI.ChatCompletionTool[] = [
     type: 'function',
     function: {
       name: 'delete_category',
-      description: 'Delete a category. Transactions assigned to it will have their category removed.',
+      description: 'Delete a category. Transactions assigned to it will have their category removed. Only happens after the user confirms it in the app.',
       parameters: {
         type: 'object',
         required: ['name'],
@@ -371,12 +382,43 @@ const AI_TOOLS: OpenAI.ChatCompletionTool[] = [
           paymentMethodName: { type: 'string', description: 'Payment method to assign' },
           autoTags: { type: 'array', items: { type: 'string' }, description: 'Tags to add' },
           renameTo: { type: 'string', description: 'Clean name to give matching transactions' },
-          applyToExisting: { type: 'boolean', description: 'Also apply the rule to past transactions' },
+          applyToExisting: { type: 'boolean', description: 'Also apply the rule to past transactions (the user must confirm this in the app)' },
         },
       },
     },
   },
 ];
+
+/** Per-request context the tools need: the user's "today" and timezone. */
+interface ToolCtx {
+  today: string;
+  timezone: string;
+}
+
+function getToolCtx(userId: string): ToolCtx {
+  const s = db.select({ timezone: settings.timezone }).from(settings).where(eq(settings.userId, userId)).get();
+  const timezone = s?.timezone || 'UTC';
+  return { timezone, today: todayString(timezone) };
+}
+
+/** Add `days` to a YYYY-MM-DD date string. */
+function addDays(date: string, days: number): string {
+  const [y, m, d] = date.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
+}
+
+function money(amount: number, currency?: string | null): string {
+  const n = Number(amount ?? 0);
+  try {
+    return new Intl.NumberFormat('en-US', { style: 'currency', currency: currency || 'USD' }).format(n);
+  } catch {
+    return `${currency ?? ''} ${n.toFixed(2)}`.trim();
+  }
+}
+
+function isNum(v: unknown): v is number {
+  return typeof v === 'number' && Number.isFinite(v);
+}
 
 async function findCategoryByName(userId: string, name: string) {
   const cat = db.select().from(categories)
@@ -392,28 +434,189 @@ async function findPaymentMethodByName(userId: string, name: string) {
   return pm ? pm.id : null;
 }
 
-async function executeTool(userId: string, name: string, args: Record<string, any>): Promise<any> {
+function findTransaction(userId: string, id: string) {
+  return db.select({
+    id: transactions.id,
+    date: transactions.date,
+    type: transactions.type,
+    amount: transactions.amount,
+    currency: transactions.currency,
+    description: transactions.description,
+    notes: transactions.notes,
+    tags: transactions.tags,
+    categoryId: transactions.categoryId,
+    categoryName: categories.name,
+    paymentMethodName: paymentMethods.name,
+  })
+    .from(transactions)
+    .leftJoin(categories, eq(transactions.categoryId, categories.id))
+    .leftJoin(paymentMethods, eq(transactions.paymentMethodId, paymentMethods.id))
+    .where(and(eq(transactions.id, id), eq(transactions.userId, userId)))
+    .get();
+}
+
+function findCategoryRow(userId: string, name: string) {
+  return db.select().from(categories)
+    .where(and(eq(categories.userId, userId), sql`LOWER(${categories.name}) = LOWER(${name})`))
+    .get();
+}
+
+/** Build an automation rule's conditions and actions from create_auto_rule args. */
+async function buildAutoRule(userId: string, args: Record<string, any>) {
+  const kw = String(args.matchKeyword ?? '').trim();
+  if (!kw) return { error: 'matchKeyword is required.' } as const;
+  const categoryId = args.categoryName ? await findCategoryByName(userId, args.categoryName) : null;
+  if (args.categoryName && !categoryId) return { error: `Category "${args.categoryName}" not found. Create it first or pick an existing one.` } as const;
+  const paymentMethodId = args.paymentMethodName ? await findPaymentMethodByName(userId, args.paymentMethodName) : null;
+  if (args.paymentMethodName && !paymentMethodId) return { error: `Payment method "${args.paymentMethodName}" not found.` } as const;
+  const autoTags: string[] = Array.isArray(args.autoTags) ? args.autoTags.map(String) : [];
+
+  const conditions: Condition[] = [
+    kw.includes(',')
+      ? { field: 'description', operator: 'contains_any', values: kw.split(',').map((x) => x.trim()).filter(Boolean) } as Condition
+      : { field: 'description', operator: 'contains', value: kw } as Condition,
+  ];
+  if (args.transactionType === 'income' || args.transactionType === 'expense') conditions.push({ field: 'type', operator: 'is', value: args.transactionType } as Condition);
+  if (isNum(args.minAmount) && isNum(args.maxAmount)) conditions.push({ field: 'amount', operator: 'between', value: args.minAmount, value2: args.maxAmount } as Condition);
+  else if (isNum(args.minAmount)) conditions.push({ field: 'amount', operator: 'gte', value: args.minAmount } as Condition);
+  else if (isNum(args.maxAmount)) conditions.push({ field: 'amount', operator: 'lte', value: args.maxAmount } as Condition);
+
+  const actions: Action[] = [];
+  if (categoryId) actions.push({ type: 'set_category', value: categoryId } as Action);
+  if (paymentMethodId) actions.push({ type: 'set_payment_method', value: paymentMethodId } as Action);
+  if (autoTags.length) actions.push({ type: 'add_tags', values: autoTags } as Action);
+  if (args.renameTo) actions.push({ type: 'rename', value: String(args.renameTo) } as Action);
+  if (actions.length === 0) return { error: 'A rule needs at least one action (category, payment method, tags or rename).' } as const;
+
+  return { kw, categoryId, autoTags, conditions, actions };
+}
+
+// ── Confirmation for changes to existing data ─────────────────────
+// These tools only run after the user presses Confirm on the card.
+const CONFIRM_TOOLS = new Set(['update_transaction', 'delete_transaction', 'update_category', 'delete_category']);
+
+function needsConfirmation(name: string, args: Record<string, any>): boolean {
+  return CONFIRM_TOOLS.has(name) || (name === 'create_auto_rule' && args.applyToExisting === true);
+}
+
+/**
+ * Check a change that needs confirmation and describe it for the card.
+ * Returns an error result (nothing to confirm) or a pending result.
+ */
+async function previewAction(userId: string, name: string, args: Record<string, any>): Promise<Record<string, any>> {
+  const pending = (title: string, details: string[], extra: Record<string, any> = {}) =>
+    ({ status: 'needs_confirmation', action: name, title, details, ...extra });
+
+  if (name === 'delete_transaction' || name === 'update_transaction') {
+    if (!args.transactionId) return { error: 'transactionId is required. Call search_transactions to find it.' };
+    const tx = findTransaction(userId, String(args.transactionId));
+    if (!tx) return { error: `Transaction "${args.transactionId}" not found. Call search_transactions to find the right one.` };
+    const summary = `${tx.date} · ${tx.type === 'income' ? '+' : '-'}${money(tx.amount, tx.currency)}${tx.categoryName ? ` · ${tx.categoryName}` : ''}`;
+
+    if (name === 'delete_transaction') {
+      return pending(`Delete "${tx.description}"`, [summary], { transaction: { ...tx, tags: safeJsonParse<string[]>(tx.tags, []) } });
+    }
+
+    const changes: string[] = [];
+    if (args.newDescription && args.newDescription !== tx.description) changes.push(`Description: ${tx.description} → ${args.newDescription}`);
+    if (args.newAmount !== undefined) {
+      if (!isNum(args.newAmount) || args.newAmount <= 0) return { error: 'newAmount must be a positive number.' };
+      changes.push(`Amount: ${money(tx.amount, tx.currency)} → ${money(args.newAmount, args.currency || tx.currency)}`);
+    } else if (args.currency && args.currency !== tx.currency) {
+      changes.push(`Currency: ${tx.currency} → ${args.currency}`);
+    }
+    if (args.newDate) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(args.newDate)) return { error: 'newDate must be YYYY-MM-DD.' };
+      changes.push(`Date: ${tx.date} → ${args.newDate}`);
+    }
+    if (args.categoryName) {
+      if (!(await findCategoryByName(userId, args.categoryName))) return { error: `Category "${args.categoryName}" not found.` };
+      changes.push(`Category: ${tx.categoryName ?? 'None'} → ${args.categoryName}`);
+    }
+    if (args.paymentMethodName) {
+      if (!(await findPaymentMethodByName(userId, args.paymentMethodName))) return { error: `Payment method "${args.paymentMethodName}" not found.` };
+      changes.push(`Payment method: ${tx.paymentMethodName ?? 'None'} → ${args.paymentMethodName}`);
+    }
+    if (args.newNotes !== undefined) changes.push(`Notes: ${args.newNotes || '(cleared)'}`);
+    if (Array.isArray(args.tags)) changes.push(`Tags: ${args.tags.length ? args.tags.join(', ') : '(none)'}`);
+    if (changes.length === 0) return { error: 'No changes provided for the transaction.' };
+    return pending(`Edit "${tx.description}"`, [summary, ...changes]);
+  }
+
+  if (name === 'update_category' || name === 'delete_category') {
+    const cat = findCategoryRow(userId, String(args.name ?? ''));
+    if (!cat) return { error: `Category "${args.name}" not found.` };
+    const used = (sqliteDb.prepare('SELECT count(*) AS n FROM transactions WHERE user_id = ? AND category_id = ?').get(userId, cat.id) as { n: number }).n;
+
+    if (name === 'delete_category') {
+      return pending(`Delete category "${cat.name}"`, [
+        used > 0 ? `${used} transaction${used === 1 ? '' : 's'} will become uncategorized` : 'No transactions use this category',
+      ]);
+    }
+
+    const changes: string[] = [];
+    const newName = args.newName ? String(args.newName).trim() : '';
+    if (newName && newName !== cat.name) {
+      const clash = findCategoryRow(userId, newName);
+      if (clash && clash.id !== cat.id) return { error: `A category named "${clash.name}" already exists.` };
+      changes.push(`Name: ${cat.name} → ${newName}`);
+    }
+    if (args.type && args.type !== cat.type) changes.push(`Type: ${cat.type} → ${args.type}`);
+    if (args.color && args.color !== cat.color) changes.push(`Color: ${cat.color} → ${args.color}`);
+    if (args.icon && args.icon !== cat.icon) changes.push(`Icon: ${cat.icon} → ${args.icon}`);
+    if (changes.length === 0) return { error: 'No changes provided for category.' };
+    if (used > 0) changes.push(`Affects ${used} transaction${used === 1 ? '' : 's'}`);
+    return pending(`Edit category "${cat.name}"`, changes);
+  }
+
+  if (name === 'create_auto_rule') {
+    const built = await buildAutoRule(userId, args);
+    if ('error' in built) return { error: built.error };
+    const rule: RuleDef = {
+      id: 'preview', name: String(args.ruleName ?? 'Rule'), matchMode: 'all',
+      conditions: built.conditions, actions: built.actions,
+      priority: 0, overwrite: false, stopProcessing: false, isActive: true,
+    };
+    const p = previewRule(userId, rule, 0);
+    return pending(`Create rule "${args.ruleName}" and apply it to past transactions`, [
+      `Matches transactions whose description contains "${built.kw}"`,
+      `${p.changes} of ${p.matches} matching past transaction${p.matches === 1 ? '' : 's'} will be updated`,
+    ]);
+  }
+
+  return { error: `Tool ${name} cannot be confirmed` };
+}
+
+async function executeTool(userId: string, name: string, args: Record<string, any>, ctx: ToolCtx): Promise<any> {
   // 1. QUERY TOOLS
   if (name === 'search_transactions') {
-    const limit = Math.min(args.limit ?? 20, 100);
+    const limit = Math.min(Math.max(1, Math.floor(Number(args.limit) || 20)), 100);
     const conditions = [eq(transactions.userId, userId)];
 
-    if (args.type) conditions.push(eq(transactions.type, args.type));
+    if (args.type === 'income' || args.type === 'expense') conditions.push(eq(transactions.type, args.type));
     if (args.startDate) conditions.push(gte(transactions.date, args.startDate));
     if (args.endDate) conditions.push(lte(transactions.date, args.endDate));
-    if (args.minAmount) conditions.push(gte(transactions.amount, args.minAmount));
-    if (args.maxAmount) conditions.push(lte(transactions.amount, args.maxAmount));
-    if (args.search) conditions.push(like(transactions.description, `%${args.search}%`));
+    if (isNum(args.minAmount)) conditions.push(gte(transactions.amount, args.minAmount));
+    if (isNum(args.maxAmount)) conditions.push(lte(transactions.amount, args.maxAmount));
+    if (args.search) {
+      const term = `%${args.search}%`;
+      conditions.push(or(like(transactions.description, term), like(transactions.notes, term))!);
+    }
     if (args.tag) conditions.push(like(transactions.tags, `%"${args.tag}"%`));
+    // Filter by category / payment method in SQL so LIMIT applies after filtering
+    if (args.categoryName) conditions.push(sql`LOWER(${categories.name}) LIKE ${`%${String(args.categoryName).toLowerCase()}%`}`);
+    if (args.paymentMethodName) conditions.push(sql`LOWER(${paymentMethods.name}) LIKE ${`%${String(args.paymentMethodName).toLowerCase()}%`}`);
+    const where = and(...conditions);
 
     const sortCol = args.sortBy === 'amount' ? transactions.amount : transactions.date;
     const orderFn = args.sortOrder === 'asc' ? sql`${sortCol} ASC` : sql`${sortCol} DESC`;
 
-    let rows = db.select({
+    const rows = db.select({
       id: transactions.id,
       date: transactions.date,
       type: transactions.type,
       amount: transactions.amount,
+      currency: transactions.currency,
       description: transactions.description,
       categoryName: categories.name,
       paymentMethodName: paymentMethods.name,
@@ -423,20 +626,32 @@ async function executeTool(userId: string, name: string, args: Record<string, an
       .from(transactions)
       .leftJoin(categories, eq(transactions.categoryId, categories.id))
       .leftJoin(paymentMethods, eq(transactions.paymentMethodId, paymentMethods.id))
-      .where(and(...conditions))
+      .where(where)
       .orderBy(orderFn)
       .limit(limit)
       .all();
 
-    if (args.categoryName) {
-      const lowerCat = args.categoryName.toLowerCase();
-      rows = rows.filter(r => r.categoryName?.toLowerCase().includes(lowerCat));
-    }
-    if (args.paymentMethodName) {
-      const lowerPm = args.paymentMethodName.toLowerCase();
-      rows = rows.filter(r => r.paymentMethodName?.toLowerCase().includes(lowerPm));
-    }
-    return rows;
+    // Totals across every match, not just the rows returned
+    const all = db.select({ amount: transactions.amount, currency: transactions.currency, type: transactions.type })
+      .from(transactions)
+      .leftJoin(categories, eq(transactions.categoryId, categories.id))
+      .leftJoin(paymentMethods, eq(transactions.paymentMethodId, paymentMethods.id))
+      .where(where)
+      .all();
+    const userCurrency = await getUserCurrency(userId);
+    const [expenseTotal, incomeTotal] = await Promise.all([
+      sumIntoCurrency(all.filter((r) => r.type === 'expense'), userCurrency),
+      sumIntoCurrency(all.filter((r) => r.type === 'income'), userCurrency),
+    ]);
+
+    return {
+      matchCount: all.length,
+      shown: rows.length,
+      currency: userCurrency,
+      expenseTotal,
+      incomeTotal,
+      transactions: rows.map((r) => ({ ...r, tags: safeJsonParse<string[]>(r.tags, []) })),
+    };
   }
 
   if (name === 'get_spending_by_category') {
@@ -445,11 +660,7 @@ async function executeTool(userId: string, name: string, args: Record<string, an
 
     let start = args.startDate;
     let end = args.endDate;
-
-    if (!start || !end) {
-      start = startOfPeriod(period).toISOString().slice(0, 10);
-      end = endOfPeriod(period).toISOString().slice(0, 10);
-    }
+    if (!start || !end) ({ start, end } = periodBounds(period, ctx.today));
 
     const conditions = [
       eq(transactions.userId, userId),
@@ -460,12 +671,14 @@ async function executeTool(userId: string, name: string, args: Record<string, an
 
     if (args.paymentMethodName) {
       const pmId = await findPaymentMethodByName(userId, args.paymentMethodName);
-      if (pmId) conditions.push(eq(transactions.paymentMethodId, pmId));
+      if (!pmId) return { error: `Payment method "${args.paymentMethodName}" not found.` };
+      conditions.push(eq(transactions.paymentMethodId, pmId));
     }
 
     const raw = db.select({
       categoryId: transactions.categoryId,
       categoryName: categories.name,
+      categoryColor: categories.color,
       amount: transactions.amount,
       currency: transactions.currency,
     })
@@ -482,11 +695,12 @@ async function executeTool(userId: string, name: string, args: Record<string, an
       else byCat.set(r.categoryId, [r]);
     }
 
-    const rows: Array<{ categoryId: string | null; categoryName: string | null; total: number; count: number }> = [];
+    const rows: Array<{ categoryId: string | null; categoryName: string | null; categoryColor: string | null; total: number; count: number }> = [];
     for (const [categoryId, list] of byCat.entries()) {
       rows.push({
         categoryId,
         categoryName: list[0]?.categoryName ?? null,
+        categoryColor: list[0]?.categoryColor ?? null,
         total: await sumIntoCurrency(list, userCurrency),
         count: list.length,
       });
@@ -497,6 +711,8 @@ async function executeTool(userId: string, name: string, args: Record<string, an
     return {
       period,
       type,
+      startDate: start,
+      endDate: end,
       currency: userCurrency,
       grandTotal,
       categories: rows.map(r => ({
@@ -512,11 +728,7 @@ async function executeTool(userId: string, name: string, args: Record<string, an
 
     let start = args.startDate;
     let end = args.endDate;
-
-    if (!start || !end) {
-      start = startOfPeriod(period).toISOString().slice(0, 10);
-      end = endOfPeriod(period).toISOString().slice(0, 10);
-    }
+    if (!start || !end) ({ start, end } = periodBounds(period, ctx.today));
 
     const conditions = [
       eq(transactions.userId, userId),
@@ -527,7 +739,8 @@ async function executeTool(userId: string, name: string, args: Record<string, an
 
     if (args.categoryName) {
       const catId = await findCategoryByName(userId, args.categoryName);
-      if (catId) conditions.push(eq(transactions.categoryId, catId));
+      if (!catId) return { error: `Category "${args.categoryName}" not found.` };
+      conditions.push(eq(transactions.categoryId, catId));
     }
 
     const raw = db.select({
@@ -564,6 +777,8 @@ async function executeTool(userId: string, name: string, args: Record<string, an
     return {
       period,
       type,
+      startDate: start,
+      endDate: end,
       currency: userCurrency,
       grandTotal,
       paymentMethods: rows.map(r => ({
@@ -575,17 +790,13 @@ async function executeTool(userId: string, name: string, args: Record<string, an
 
   if (name === 'get_monthly_trends') {
     const userCurrency = await getUserCurrency(userId);
-    const months = Math.min(args.months || 6, 24);
+    const months = Math.min(Math.max(1, Math.floor(Number(args.months) || 6)), 24);
+    const [ty, tm] = ctx.today.split('-').map(Number);
 
     const results = [];
     for (let i = months - 1; i >= 0; i--) {
-      const d = new Date();
-      d.setMonth(d.getMonth() - i, 1);
-      const year = d.getFullYear();
-      const month = String(d.getMonth() + 1).padStart(2, '0');
-      const start = `${year}-${month}-01`;
-      const lastDay = new Date(year, d.getMonth() + 1, 0).getDate();
-      const end = `${year}-${month}-${String(lastDay).padStart(2, '0')}`;
+      const first = new Date(Date.UTC(ty, tm - 1 - i, 1));
+      const { start, end } = periodBounds('monthly', first.toISOString().slice(0, 10));
 
       const [inc, exp] = await Promise.all([
         db.select({ amount: transactions.amount, currency: transactions.currency }).from(transactions)
@@ -600,8 +811,8 @@ async function executeTool(userId: string, name: string, args: Record<string, an
       ]);
       const net = income - expenses;
       results.push({
-        month: `${year}-${month}`,
-        label: d.toLocaleDateString('en-US', { month: 'short', year: 'numeric' }),
+        month: start.slice(0, 7),
+        label: first.toLocaleDateString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' }),
         income,
         expenses,
         net,
@@ -619,11 +830,13 @@ async function executeTool(userId: string, name: string, args: Record<string, an
     if (args.frequency) conditions.push(eq(recurringBills.frequency, args.frequency));
     if (args.status === 'active') conditions.push(eq(recurringBills.isActive, true));
     if (args.status === 'inactive') conditions.push(eq(recurringBills.isActive, false));
+    if (args.categoryName) conditions.push(sql`LOWER(${categories.name}) LIKE ${`%${String(args.categoryName).toLowerCase()}%`}`);
 
-    let rows = db.select({
+    const rows = db.select({
       id: recurringBills.id,
       name: recurringBills.name,
       amount: recurringBills.amount,
+      currency: recurringBills.currency,
       frequency: recurringBills.frequency,
       nextDueDate: recurringBills.nextDueDate,
       lastPaidDate: recurringBills.lastPaidDate,
@@ -638,15 +851,10 @@ async function executeTool(userId: string, name: string, args: Record<string, an
       .orderBy(recurringBills.nextDueDate)
       .all();
 
-    if (args.categoryName) {
-      const lower = args.categoryName.toLowerCase();
-      rows = rows.filter(b => b.categoryName?.toLowerCase().includes(lower));
-    }
-
-    if (args.dueWithinDays) {
-      const today = new Date().toISOString().slice(0, 10);
-      const maxDue = new Date(Date.now() + args.dueWithinDays * 86400000).toISOString().slice(0, 10);
-      return rows.filter(b => b.isActive && b.nextDueDate >= today && b.nextDueDate <= maxDue);
+    if (isNum(args.dueWithinDays)) {
+      const maxDue = addDays(ctx.today, args.dueWithinDays);
+      // Include overdue bills too: they still need paying
+      return rows.filter(b => b.isActive && b.nextDueDate <= maxDue);
     }
     return rows;
   }
@@ -654,8 +862,9 @@ async function executeTool(userId: string, name: string, args: Record<string, an
   if (name === 'get_budget_analysis') {
     const conditions = [eq(budgets.userId, userId)];
     if (args.period) conditions.push(eq(budgets.period, args.period));
+    if (args.categoryName) conditions.push(sql`LOWER(${categories.name}) LIKE ${`%${String(args.categoryName).toLowerCase()}%`}`);
 
-    let rows = db.select({
+    const rows = db.select({
       id: budgets.id,
       name: budgets.name,
       amount: budgets.amount,
@@ -668,11 +877,6 @@ async function executeTool(userId: string, name: string, args: Record<string, an
       .leftJoin(categories, eq(budgets.categoryId, categories.id))
       .where(and(...conditions))
       .all();
-
-    if (args.categoryName) {
-      const lower = args.categoryName.toLowerCase();
-      rows = rows.filter(b => b.categoryName?.toLowerCase().includes(lower));
-    }
 
     const userCurrency = await getUserCurrency(userId);
     const result: Array<{
@@ -693,8 +897,7 @@ async function executeTool(userId: string, name: string, args: Record<string, an
         result.push({ ...b, spent: 0, remaining: b.amount, percentage: 0 });
         continue;
       }
-      const start = startOfPeriod(b.period).toISOString().slice(0, 10);
-      const end = endOfPeriod(b.period).toISOString().slice(0, 10);
+      const { start, end } = periodBounds(b.period, ctx.today);
 
       const conditions = [
         eq(transactions.userId, userId),
@@ -711,7 +914,8 @@ async function executeTool(userId: string, name: string, args: Record<string, an
 
       const spent = await sumIntoCurrency(res, userCurrency);
       const remaining = Math.max(0, b.amount - spent);
-      const percentage = Math.min(100, Math.round((spent / b.amount) * 100));
+      // Not capped at 100 so overspending is visible
+      const percentage = b.amount > 0 ? Math.round((spent / b.amount) * 100) : 0;
       result.push({ ...b, spent, remaining, percentage });
     }
     return result;
@@ -730,7 +934,7 @@ async function executeTool(userId: string, name: string, args: Record<string, an
       .orderBy(categories.name)
       .all();
 
-    const filter = (args.filterType || args.type || 'all').toLowerCase();
+    const filter = String(args.filterType || args.type || 'all').toLowerCase();
 
     if (filter === 'expense') {
       return rows.filter(c => c.type === 'expense' || c.type === 'both');
@@ -742,7 +946,7 @@ async function executeTool(userId: string, name: string, args: Record<string, an
   }
 
   if (name === 'get_payment_methods') {
-    const rows = db.select({
+    return db.select({
       id: paymentMethods.id,
       name: paymentMethods.name,
       color: paymentMethods.color,
@@ -753,20 +957,25 @@ async function executeTool(userId: string, name: string, args: Record<string, an
       .where(eq(paymentMethods.userId, userId))
       .orderBy(paymentMethods.name)
       .all();
-
-    return rows;
   }
 
   // 2. MUTATION & MANAGEMENT TOOLS
   if (name === 'add_transaction') {
+    if (args.type !== 'income' && args.type !== 'expense') return { error: 'type must be "income" or "expense".' };
+    if (!isNum(args.amount) || args.amount <= 0) return { error: 'amount must be a positive number.' };
+    if (!args.description) return { error: 'description is required.' };
+    if (args.date && !/^\d{4}-\d{2}-\d{2}$/.test(args.date)) return { error: 'date must be YYYY-MM-DD.' };
+
     const id = generateId();
     const ts = now();
-    const userSetting = db.select({ currency: settings.currency, timezone: settings.timezone }).from(settings).where(eq(settings.userId, userId)).get();
-    const userCurrency = userSetting?.currency || 'USD';
-    const txDate = args.date || todayString(userSetting?.timezone);
+    const userCurrency = await getUserCurrency(userId);
+    const txDate = args.date || ctx.today;
+    const warnings: string[] = [];
     const categoryId = args.categoryName ? await findCategoryByName(userId, args.categoryName) : null;
+    if (args.categoryName && !categoryId) warnings.push(`Category "${args.categoryName}" not found, so it was left uncategorized (unless a rule set one).`);
     const paymentMethodId = args.paymentMethodName ? await findPaymentMethodByName(userId, args.paymentMethodName) : null;
-    const tags = Array.isArray(args.tags) ? args.tags : [];
+    if (args.paymentMethodName && !paymentMethodId) warnings.push(`Payment method "${args.paymentMethodName}" not found, so none was set.`);
+    const tags = Array.isArray(args.tags) ? args.tags.map(String) : [];
 
     const auto = applyRulesForNewTransaction(userId, {
       description: args.description, notes: args.notes || null, amount: args.amount, type: args.type,
@@ -789,53 +998,67 @@ async function executeTool(userId: string, name: string, args: Record<string, an
     }).run();
     await auto.afterInsert(id);
 
-    const created = db.select().from(transactions).where(eq(transactions.id, id)).get()!;
-    await triggerWebhooks(userId, 'transaction.created', { ...created, tags });
+    const created = findTransaction(userId, id)!;
+    await triggerWebhooks(userId, 'transaction.created', { ...created, tags: auto.draft.tags });
     return {
       success: true,
       action: 'add_transaction',
-      message: `Created transaction "${args.description}" for ${args.amount.toFixed(2)} (${args.type}) on ${txDate}`,
+      message: `Created transaction "${created.description}" for ${args.amount.toFixed(2)} (${created.type}) on ${txDate}`,
       id,
-      type: args.type as 'income' | 'expense',
-      amount: args.amount,
-      currency: args.currency || userCurrency,
-      description: args.description,
+      type: created.type,
+      amount: created.amount,
+      currency: created.currency,
+      description: created.description,
       date: txDate,
-      categoryName: args.categoryName ?? null,
-      paymentMethodName: args.paymentMethodName ?? null,
+      categoryName: created.categoryName ?? null,
+      paymentMethodName: created.paymentMethodName ?? null,
+      ...(warnings.length ? { warnings } : {}),
     };
   }
 
   if (name === 'update_transaction') {
-    if (!args.transactionId) {
-      return { error: 'transactionId is required to update a transaction' };
-    }
-
+    if (!args.transactionId) return { error: 'transactionId is required to update a transaction' };
     const tx = db.select().from(transactions)
       .where(and(eq(transactions.id, args.transactionId), eq(transactions.userId, userId)))
       .get();
-
     if (!tx) return { error: `Transaction with ID "${args.transactionId}" not found` };
 
     const updates: Record<string, any> = { updatedAt: now() };
     if (args.newDescription) updates.description = args.newDescription;
-    if (args.newAmount !== undefined) updates.amount = args.newAmount;
+    if (args.newAmount !== undefined) {
+      if (!isNum(args.newAmount) || args.newAmount <= 0) return { error: 'newAmount must be a positive number.' };
+      updates.amount = args.newAmount;
+    }
     if (args.currency) updates.currency = args.currency;
     if (args.newNotes !== undefined) updates.notes = args.newNotes;
     if (args.newDate) updates.date = args.newDate;
-    if (args.tags && Array.isArray(args.tags)) updates.tags = JSON.stringify(args.tags);
+    if (Array.isArray(args.tags)) updates.tags = JSON.stringify(args.tags);
     if (args.categoryName) {
       const catId = await findCategoryByName(userId, args.categoryName);
-      if (catId) updates.categoryId = catId;
+      if (!catId) return { error: `Category "${args.categoryName}" not found.` };
+      updates.categoryId = catId;
     }
     if (args.paymentMethodName) {
       const pmId = await findPaymentMethodByName(userId, args.paymentMethodName);
-      if (pmId) updates.paymentMethodId = pmId;
+      if (!pmId) return { error: `Payment method "${args.paymentMethodName}" not found.` };
+      updates.paymentMethodId = pmId;
     }
 
     db.update(transactions).set(updates).where(eq(transactions.id, tx.id)).run();
-    const updated = db.select().from(transactions).where(eq(transactions.id, tx.id)).get()!;
-    return { success: true, action: 'update_transaction', message: `Updated transaction ID ${updated.id} ("${updated.description}", ${updated.date}) to ${updated.currency || 'USD'} ${updated.amount.toFixed(2)}` };
+    const updated = findTransaction(userId, tx.id)!;
+    await triggerWebhooks(userId, 'transaction.updated', { ...updated, tags: safeJsonParse<string[]>(updated.tags, []) });
+    return {
+      success: true,
+      action: 'update_transaction',
+      message: `Updated "${updated.description}" (${updated.date}, ${money(updated.amount, updated.currency)})`,
+      id: updated.id,
+      description: updated.description,
+      date: updated.date,
+      amount: updated.amount,
+      currency: updated.currency,
+      type: updated.type,
+      categoryName: updated.categoryName ?? null,
+    };
   }
 
   if (name === 'delete_transaction') {
@@ -844,23 +1067,27 @@ async function executeTool(userId: string, name: string, args: Record<string, an
       .get();
     if (!existing) return { error: 'Transaction not found or unauthorized' };
 
-    db.delete(transactions).where(eq(transactions.id, args.transactionId)).run();
-    await triggerWebhooks(userId, 'transaction.deleted', { id: args.transactionId });
-    return { success: true, action: 'delete_transaction', message: `Transaction deleted successfully` };
+    db.delete(transactions).where(eq(transactions.id, existing.id)).run();
+    await triggerWebhooks(userId, 'transaction.deleted', { id: existing.id });
+    return { success: true, action: 'delete_transaction', message: `Deleted "${existing.description}" (${existing.date}, ${money(existing.amount, existing.currency)})` };
   }
 
   if (name === 'create_budget') {
+    if (!args.name) return { error: 'name is required.' };
+    if (!isNum(args.amount) || args.amount <= 0) return { error: 'amount must be a positive number.' };
     const id = generateId();
     const ts = now();
     const categoryId = args.categoryName ? await findCategoryByName(userId, args.categoryName) : null;
-    const startDate = args.startDate || `${new Date().toISOString().slice(0, 7)}-01`;
+    if (args.categoryName && !categoryId) return { error: `Category "${args.categoryName}" not found. Create it first or pick an existing one.` };
+    const period = args.period || 'monthly';
+    const startDate = args.startDate || periodBounds(period, ctx.today).start;
 
     db.insert(budgets).values({
       id,
       userId,
       name: args.name,
       amount: args.amount,
-      period: args.period || 'monthly',
+      period,
       categoryId,
       startDate,
       isActive: true,
@@ -871,21 +1098,26 @@ async function executeTool(userId: string, name: string, args: Record<string, an
     return {
       success: true,
       action: 'create_budget',
-      message: `Created budget "${args.name}" for ${args.amount.toFixed(2)}/${args.period || 'monthly'}`,
+      message: `Created budget "${args.name}" for ${args.amount.toFixed(2)}/${period}`,
       id,
       name: args.name,
       amount: args.amount,
-      period: args.period || 'monthly',
+      period,
     };
   }
 
   if (name === 'add_recurring_bill') {
+    if (!args.name) return { error: 'name is required.' };
+    if (!isNum(args.amount) || args.amount <= 0) return { error: 'amount must be a positive number.' };
+    if (!args.nextDueDate || !/^\d{4}-\d{2}-\d{2}$/.test(args.nextDueDate)) return { error: 'nextDueDate must be YYYY-MM-DD.' };
     const id = generateId();
     const ts = now();
+    const warnings: string[] = [];
     const categoryId = args.categoryName ? await findCategoryByName(userId, args.categoryName) : null;
+    if (args.categoryName && !categoryId) warnings.push(`Category "${args.categoryName}" not found, so none was set.`);
     const paymentMethodId = args.paymentMethodName ? await findPaymentMethodByName(userId, args.paymentMethodName) : null;
-    const userSetting = db.select({ currency: settings.currency }).from(settings).where(eq(settings.userId, userId)).get();
-    const userCurrency = userSetting?.currency || 'USD';
+    if (args.paymentMethodName && !paymentMethodId) warnings.push(`Payment method "${args.paymentMethodName}" not found, so none was set.`);
+    const userCurrency = await getUserCurrency(userId);
 
     db.insert(recurringBills).values({
       id,
@@ -915,6 +1147,7 @@ async function executeTool(userId: string, name: string, args: Record<string, an
       currency: args.currency || userCurrency,
       frequency: args.frequency,
       nextDueDate: args.nextDueDate,
+      ...(warnings.length ? { warnings } : {}),
     };
   }
 
@@ -929,16 +1162,17 @@ async function executeTool(userId: string, name: string, args: Record<string, an
 
     if (!bill && args.billName) {
       const allBills = db.select().from(recurringBills).where(eq(recurringBills.userId, userId)).all();
-      const lowerSearch = args.billName.toLowerCase();
-      bill = allBills.find(b => b.name.toLowerCase().includes(lowerSearch));
+      const lowerSearch = String(args.billName).toLowerCase();
+      // Prefer an exact name match over a partial one
+      bill = allBills.find(b => b.name.toLowerCase() === lowerSearch)
+        ?? allBills.find(b => b.name.toLowerCase().includes(lowerSearch));
     }
 
     if (!bill) {
       return { error: `Bill "${args.billName || args.billId}" not found in your recurring bills.` };
     }
 
-    const userSetting = db.select({ timezone: settings.timezone }).from(settings).where(eq(settings.userId, userId)).get();
-    const payDate = args.paidDate || todayString(userSetting?.timezone);
+    const payDate = args.paidDate || ctx.today;
     const nextDue = addPeriod(new Date(bill.nextDueDate), bill.frequency);
 
     db.update(recurringBills).set({
@@ -980,32 +1214,41 @@ async function executeTool(userId: string, name: string, args: Record<string, an
       currency: bill.currency,
       paidDate: payDate,
       nextDueDate: nextDue.toISOString().slice(0, 10),
+      transactionId: txId,
     };
   }
 
   if (name === 'create_category') {
+    const catName = String(args.name ?? '').trim();
+    if (!catName) return { error: 'name is required.' };
+    const existing = findCategoryRow(userId, catName);
+    if (existing) return { error: `A category named "${existing.name}" already exists.`, existingCategory: { name: existing.name, type: existing.type } };
+
     const id = generateId();
     db.insert(categories).values({
       id,
       userId,
-      name: args.name,
+      name: catName,
       type: args.type || 'expense',
       color: args.color || '#6366F1',
       icon: args.icon || 'circle',
       createdAt: now(),
     }).run();
 
-    return { success: true, action: 'create_category', message: `Created category "${args.name}"`, id, name: args.name, type: args.type || 'expense', color: args.color || '#6366F1', icon: args.icon || 'circle' };
+    return { success: true, action: 'create_category', message: `Created category "${catName}"`, id, name: catName, type: args.type || 'expense', color: args.color || '#6366F1', icon: args.icon || 'circle' };
   }
 
   if (name === 'update_category') {
-    const cat = db.select().from(categories)
-      .where(and(eq(categories.userId, userId), sql`LOWER(${categories.name}) = LOWER(${args.name})`))
-      .get();
+    const cat = findCategoryRow(userId, String(args.name ?? ''));
     if (!cat) return { error: `Category "${args.name}" not found` };
 
     const updates: Record<string, any> = {};
-    if (args.newName && String(args.newName).trim()) updates.name = String(args.newName).trim();
+    const newName = args.newName ? String(args.newName).trim() : '';
+    if (newName) {
+      const clash = findCategoryRow(userId, newName);
+      if (clash && clash.id !== cat.id) return { error: `A category named "${clash.name}" already exists.` };
+      updates.name = newName;
+    }
     if (args.type) updates.type = args.type;
     if (args.color) updates.color = args.color;
     if (args.icon) updates.icon = args.icon;
@@ -1017,9 +1260,7 @@ async function executeTool(userId: string, name: string, args: Record<string, an
   }
 
   if (name === 'delete_category') {
-    const cat = db.select().from(categories)
-      .where(and(eq(categories.userId, userId), sql`LOWER(${categories.name}) = LOWER(${args.name})`))
-      .get();
+    const cat = findCategoryRow(userId, String(args.name ?? ''));
     if (!cat) return { error: `Category "${args.name}" not found` };
 
     db.delete(categories).where(eq(categories.id, cat.id)).run();
@@ -1027,7 +1268,7 @@ async function executeTool(userId: string, name: string, args: Record<string, an
   }
 
   if (name === 'generate_tax_report') {
-    const yr = args.year || new Date().getFullYear();
+    const yr = Number(args.year) || Number(ctx.today.slice(0, 4));
     const start = `${yr}-01-01`;
     const end = `${yr}-12-31`;
 
@@ -1041,21 +1282,20 @@ async function executeTool(userId: string, name: string, args: Record<string, an
       .from(transactions)
       .leftJoin(categories, eq(transactions.categoryId, categories.id))
       .where(and(eq(transactions.userId, userId), gte(transactions.date, start), lte(transactions.date, end)))
-      .all();
+      .all()
+      .map((r) => ({ ...r, tags: safeJsonParse<string[]>(r.tags, []) }));
 
     const userCurrency = await getUserCurrency(userId);
 
     const grossIncome = await sumIntoCurrency(rows.filter(r => r.type === 'income'), userCurrency);
     const totalExpenses = await sumIntoCurrency(rows.filter(r => r.type === 'expense'), userCurrency);
-    const deductibles = rows.filter(r => r.type === 'expense' && (
-      r.categoryName?.toLowerCase().includes('health') ||
-      r.categoryName?.toLowerCase().includes('business') ||
-      (JSON.parse(r.tags as string) as string[]).some(t => t.toLowerCase().includes('tax'))
-    ));
+    // Same rule as the Tax Center page
+    const deductibles = rows.filter(r => r.type === 'expense' && isDeductibleExpense(r));
     const totalDeductible = await sumIntoCurrency(deductibles, userCurrency);
 
     return {
       year: yr,
+      currency: userCurrency,
       grossIncome,
       totalExpenses,
       totalDeductible,
@@ -1065,38 +1305,22 @@ async function executeTool(userId: string, name: string, args: Record<string, an
   }
 
   if (name === 'create_auto_rule') {
-    const id = generateId();
-    const categoryId = args.categoryName ? await findCategoryByName(userId, args.categoryName) : null;
-    const paymentMethodId = args.paymentMethodName ? await findPaymentMethodByName(userId, args.paymentMethodName) : null;
-    const autoTags: string[] = Array.isArray(args.autoTags) ? args.autoTags : [];
-    const kw = String(args.matchKeyword ?? '').trim();
-    const conditions: Record<string, unknown>[] = [
-      kw.includes(',')
-        ? { field: 'description', operator: 'contains_any', values: kw.split(',').map((x: string) => x.trim()).filter(Boolean) }
-        : { field: 'description', operator: 'contains', value: kw },
-    ];
-    if (args.transactionType === 'income' || args.transactionType === 'expense') conditions.push({ field: 'type', operator: 'is', value: args.transactionType });
-    if (typeof args.minAmount === 'number' && typeof args.maxAmount === 'number') conditions.push({ field: 'amount', operator: 'between', value: args.minAmount, value2: args.maxAmount });
-    else if (typeof args.minAmount === 'number') conditions.push({ field: 'amount', operator: 'gte', value: args.minAmount });
-    else if (typeof args.maxAmount === 'number') conditions.push({ field: 'amount', operator: 'lte', value: args.maxAmount });
-    const actions: Record<string, unknown>[] = [];
-    if (categoryId) actions.push({ type: 'set_category', value: categoryId });
-    if (paymentMethodId) actions.push({ type: 'set_payment_method', value: paymentMethodId });
-    if (autoTags.length) actions.push({ type: 'add_tags', values: autoTags });
-    if (args.renameTo) actions.push({ type: 'rename', value: String(args.renameTo) });
-    if (actions.length === 0) return { success: false, error: 'A rule needs at least one action (category, payment method, tags or rename).' };
+    if (!args.ruleName) return { error: 'ruleName is required.' };
+    const built = await buildAutoRule(userId, args);
+    if ('error' in built) return { success: false, error: built.error };
 
+    const id = generateId();
     const maxPri = (sqliteDb.prepare('SELECT max(priority) AS p FROM automation_rules WHERE user_id = ?').get(userId) as { p: number | null })?.p ?? 0;
     db.insert(automationRules).values({
       id,
       userId,
       name: args.ruleName,
-      matchKeyword: kw,
-      categoryId,
-      autoTags: JSON.stringify(autoTags),
+      matchKeyword: built.kw,
+      categoryId: built.categoryId,
+      autoTags: JSON.stringify(built.autoTags),
       matchMode: 'all',
-      conditions: JSON.stringify(conditions),
-      actions: JSON.stringify(actions),
+      conditions: JSON.stringify(built.conditions),
+      actions: JSON.stringify(built.actions),
       priority: maxPri + 10,
       isActive: true,
       createdAt: now(),
@@ -1107,188 +1331,468 @@ async function executeTool(userId: string, name: string, args: Record<string, an
       const r = applyRulesRetroactively(userId, [id]);
       applied = ` and updated ${r.updatedCount} existing transaction(s)`;
     }
-    return { success: true, action: 'create_auto_rule', message: `Created automation rule "${args.ruleName}"${applied}`, id };
+    return { success: true, action: 'create_auto_rule', message: `Created automation rule "${args.ruleName}"${applied}`, id, ruleName: args.ruleName };
   }
-
 
   return { error: `Tool ${name} not found` };
 }
 
-const aiRoutes: FastifyPluginAsync = async (fastify) => {
-  // POST /api/ai/chat
-  fastify.post('/chat', async (request, reply) => {
-    const body = z.object({
-      message: z.string().min(1).max(2000),
-      conversationId: z.string().optional(),
-    }).safeParse(request.body);
-    if (!body.success) return reply.code(400).send({ error: 'Invalid input' });
+/** Run a tool; never throws, so one failing tool doesn't end the whole chat. */
+async function runToolSafely(userId: string, name: string, args: Record<string, any>, ctx: ToolCtx): Promise<any> {
+  try {
+    return await executeTool(userId, name, args, ctx);
+  } catch (err) {
+    return { error: `The ${name} tool failed: ${err instanceof Error ? err.message : String(err)}` };
+  }
+}
 
-    const userSettings = db.select().from(settings).where(eq(settings.userId, request.userId)).get();
-    if (!userSettings?.aiApiKey || !userSettings?.aiEndpoint || !userSettings?.aiModel) {
-      return reply.code(400).send({ error: 'AI is not configured. Please set up your AI provider in Settings.' });
+// ── Conversation history ──────────────────────────────────────────
+interface StoredToolCall {
+  cardId: string;
+  /** The provider's id for this call, so history can be replayed in its own format */
+  toolCallId?: string;
+  name: string;
+  args: Record<string, any>;
+  result: any;
+}
+interface StoredMessage {
+  role: 'user' | 'assistant';
+  content: string;
+  toolCalls?: StoredToolCall[];
+}
+
+/** Earlier messages sent back to the model on each turn. Older ones are dropped. */
+const MAX_HISTORY_MESSAGES = 24;
+/** Size cap for a tool result replayed from history. */
+const MAX_HISTORY_TOOL_CHARS = 4000;
+/** Size cap for a tool result within the current turn. */
+const MAX_TURN_TOOL_CHARS = 16000;
+/** Model calls per user message (tool rounds plus the final answer). */
+const MAX_ITERATIONS = 8;
+const MAX_TOKENS = 1500;
+
+/** JSON for a tool result, shortening long lists so it fits in `maxChars`. */
+function compactToolResult(payload: Record<string, any>, maxChars: number): string {
+  const json = JSON.stringify(payload);
+  if (json.length <= maxChars) return json;
+  const copy: Record<string, any> = { ...payload };
+  for (const key of Object.keys(copy)) {
+    const arr = copy[key];
+    if (!Array.isArray(arr)) continue;
+    let n = arr.length;
+    while (n > 1 && JSON.stringify({ ...copy, [key]: arr.slice(0, n) }).length > maxChars) n = Math.floor(n / 2);
+    if (n < arr.length) {
+      copy[key] = arr.slice(0, n);
+      copy[`${key}Omitted`] = arr.length - n;
     }
+  }
+  const out = JSON.stringify(copy);
+  return out.length <= maxChars ? out : `${out.slice(0, maxChars)}…(truncated)`;
+}
 
-    let aiApiKey: string;
-    try {
-      aiApiKey = decryptField(userSettings.aiApiKey, aiKeyContext(request.userId))!;
-    } catch (err) {
-      if (err instanceof FieldDecryptionError) {
-        return reply.code(500).send({ error: 'Your saved AI API key could not be decrypted. Please re-enter it in Settings.' });
+function toolPayload(cardId: string, result: any): Record<string, any> {
+  if (result?.status === 'needs_confirmation') {
+    return {
+      cardId,
+      ...result,
+      note: 'NOT done yet. The app is showing the user a card with Confirm and Cancel buttons. Tell them what will change and ask them to press Confirm.',
+    };
+  }
+  if (Array.isArray(result)) return { cardId, items: result };
+  if (typeof result === 'object' && result !== null) return { cardId, ...result };
+  return { cardId, result };
+}
+
+/**
+ * Turn saved messages into chat messages for the model, including earlier
+ * tool calls and their results so the model can refer back to them.
+ */
+function historyToLlm(history: StoredMessage[]): OpenAI.ChatCompletionMessageParam[] {
+  let recent = history.slice(-MAX_HISTORY_MESSAGES);
+  while (recent.length && recent[0].role !== 'user') recent = recent.slice(1);
+
+  const out: OpenAI.ChatCompletionMessageParam[] = [];
+  for (const m of recent) {
+    if (m.role === 'user') {
+      out.push({ role: 'user', content: m.content });
+      continue;
+    }
+    const calls = (m.toolCalls ?? []).filter((c) => c && c.name && c.cardId);
+    if (calls.length) {
+      out.push({
+        role: 'assistant',
+        content: null,
+        tool_calls: calls.map((c) => ({
+          id: c.toolCallId || c.cardId,
+          type: 'function' as const,
+          function: { name: c.name, arguments: JSON.stringify(c.args ?? {}) },
+        })),
+      });
+      for (const c of calls) {
+        out.push({
+          role: 'tool',
+          tool_call_id: c.toolCallId || c.cardId,
+          content: compactToolResult(toolPayload(c.cardId, c.result), MAX_HISTORY_TOOL_CHARS),
+        });
       }
-      throw err;
     }
+    out.push({ role: 'assistant', content: m.content || '' });
+  }
+  return out;
+}
 
-    const userCurrency = await getUserCurrency(request.userId);
-    const systemPrompt = getSystemPrompt(userCurrency, todayString(userSettings.timezone), userSettings.timezone || 'UTC');
+function saveConversation(userId: string, convId: string, exists: boolean, messages: StoredMessage[], firstMessage: string): string {
+  const ts = now();
+  if (exists) {
+    db.update(aiConversations).set({ messages: JSON.stringify(messages), updatedAt: ts }).where(eq(aiConversations.id, convId)).run();
+    return convId;
+  }
+  const title = firstMessage.slice(0, 60) + (firstMessage.length > 60 ? '...' : '');
+  db.insert(aiConversations).values({
+    id: convId,
+    userId,
+    title,
+    messages: JSON.stringify(messages),
+    createdAt: ts,
+    updatedAt: ts,
+  }).run();
+  return convId;
+}
 
-    const openai = new OpenAI({
-      apiKey: aiApiKey,
-      baseURL: userSettings.aiEndpoint,
-      // SSRF guard: checks the real IP at connect time (incl. redirects)
-      httpAgent: guardedAgent(userSettings.aiEndpoint, userMayReachPrivate(request.userId)),
-    });
+// ── Agent loop ────────────────────────────────────────────────────
+type AgentSetup =
+  | { ok: false; code: number; error: string }
+  | { ok: true; openai: OpenAI; model: string; systemPrompt: string; ctx: ToolCtx };
 
-    let conversation = body.data.conversationId
-      ? db.select().from(aiConversations)
-          .where(and(eq(aiConversations.id, body.data.conversationId), eq(aiConversations.userId, request.userId)))
-          .get()
-      : null;
+async function prepareAgent(userId: string): Promise<AgentSetup> {
+  const userSettings = db.select().from(settings).where(eq(settings.userId, userId)).get();
+  if (!userSettings?.aiApiKey || !userSettings?.aiEndpoint || !userSettings?.aiModel) {
+    return { ok: false, code: 400, error: 'AI is not configured. Please set up your AI provider in Settings.' };
+  }
 
-    const rawHistory: Array<{ role: 'user' | 'assistant'; content: string; toolCalls?: any }> = conversation
-      ? JSON.parse(conversation.messages as string)
-      : [];
+  let aiApiKey: string;
+  try {
+    aiApiKey = decryptField(userSettings.aiApiKey, aiKeyContext(userId))!;
+  } catch (err) {
+    if (err instanceof FieldDecryptionError) {
+      return { ok: false, code: 500, error: 'Your saved AI API key could not be decrypted. Please re-enter it in Settings.' };
+    }
+    throw err;
+  }
 
-    const messages = [...rawHistory, { role: 'user' as const, content: body.data.message }];
+  const timezone = userSettings.timezone || 'UTC';
+  const ctx: ToolCtx = { timezone, today: todayString(timezone) };
+  const userCurrency = await getUserCurrency(userId);
+  const openai = new OpenAI({
+    apiKey: aiApiKey,
+    baseURL: userSettings.aiEndpoint,
+    // SSRF guard: checks the real IP at connect time (incl. redirects)
+    httpAgent: guardedAgent(userSettings.aiEndpoint, userMayReachPrivate(userId)),
+  });
+  return { ok: true, openai, model: userSettings.aiModel, systemPrompt: getSystemPrompt(userCurrency, ctx.today, timezone), ctx };
+}
 
-    const sanitizedHistory: OpenAI.ChatCompletionMessageParam[] = messages.map(m => {
-      if (m.role === 'user') return { role: 'user', content: m.content };
-      return { role: 'assistant', content: m.content || '' };
-    });
+interface StepResult {
+  content: string;
+  toolCalls: Array<{ id: string; name: string; arguments: string }>;
+}
 
-    const llmMessages: OpenAI.ChatCompletionMessageParam[] = [
-      { role: 'system', content: systemPrompt },
-      ...sanitizedHistory,
-    ];
+/**
+ * One model call. Streams text through `onDelta` as it arrives; falls back to a
+ * normal request if the provider rejects streaming before sending anything.
+ */
+async function completeStep(
+  openai: OpenAI,
+  params: Omit<OpenAI.ChatCompletionCreateParamsNonStreaming, 'stream'>,
+  signal: AbortSignal,
+  state: { streaming: boolean },
+  onDelta: (text: string) => void,
+): Promise<StepResult> {
+  if (state.streaming) {
+    let received = false;
+    try {
+      const stream = await openai.chat.completions.create({ ...params, stream: true }, { signal });
+      let content = '';
+      const calls: StepResult['toolCalls'] = [];
+      for await (const chunk of stream) {
+        received = true;
+        const delta = chunk.choices?.[0]?.delta;
+        if (!delta) continue;
+        if (delta.content) {
+          content += delta.content;
+          onDelta(delta.content);
+        }
+        for (const tc of delta.tool_calls ?? []) {
+          const i = tc.index ?? calls.length;
+          calls[i] ??= { id: '', name: '', arguments: '' };
+          if (tc.id) calls[i].id = tc.id;
+          if (tc.function?.name) calls[i].name = tc.function.name;
+          if (tc.function?.arguments) calls[i].arguments += tc.function.arguments;
+        }
+      }
+      // The SDK ends the stream quietly when aborted: don't mistake that for a finished reply
+      if (signal.aborted) throw new Error('Stopped by the user');
+      return { content, toolCalls: calls.filter((c) => c && c.name) };
+    } catch (err) {
+      if (signal.aborted || received) throw err;
+      // Some OpenAI-compatible servers don't support streaming with tools
+      state.streaming = false;
+    }
+  }
 
-    let iterations = 0;
-    let finalAssistantMessage = '';
-    const executedTools: Array<{ cardId: string; name: string; args: any; result: any }> = [];
+  const completion = await openai.chat.completions.create({ ...params }, { signal });
+  const msg = completion.choices[0]?.message;
+  const content = msg?.content ?? '';
+  if (content) onDelta(content);
+  return {
+    content,
+    toolCalls: (msg?.tool_calls ?? []).map((tc) => ({ id: tc.id, name: tc.function.name, arguments: tc.function.arguments })),
+  };
+}
 
-    while (iterations < 20) {
-      iterations++;
-      const completion = await openai.chat.completions.create({
-        model: userSettings.aiModel,
+/** Tools that only read data. Anything else may have changed something. */
+const READ_TOOLS = new Set([
+  'search_transactions', 'get_spending_by_category', 'get_spending_by_payment_method', 'get_monthly_trends',
+  'get_recurring_bills_status', 'get_budget_analysis', 'get_categories', 'get_payment_methods', 'generate_tax_report',
+]);
+
+/** Whether a stored tool call changed the user's data (so re-running its turn would repeat that change). */
+function changedData(c: StoredToolCall): boolean {
+  if (READ_TOOLS.has(c.name)) return false;
+  return !!c.result?.success || ['confirmed', 'running'].includes(c.result?.status);
+}
+
+/** Index of the last user message: a retry replaces everything from there on. */
+function lastExchangeStart(history: StoredMessage[]): number {
+  for (let i = history.length - 1; i >= 0; i--) if (history[i].role === 'user') return i;
+  return -1;
+}
+
+/**
+ * Why the last exchange can't be retried, or null if it can. Retrying a turn
+ * that logged, edited or deleted something would do it twice.
+ */
+function retryBlockedReason(userId: string, conversationId: string | undefined): string | null {
+  if (!conversationId) return 'Nothing to retry.';
+  const conv = db.select().from(aiConversations)
+    .where(and(eq(aiConversations.id, conversationId), eq(aiConversations.userId, userId)))
+    .get();
+  if (!conv) return 'Conversation not found.';
+  const history = safeJsonParse<StoredMessage[]>(conv.messages, []);
+  const start = lastExchangeStart(history);
+  if (start < 0) return 'Nothing to retry.';
+  if (history.slice(start).some((m) => (m.toolCalls ?? []).some(changedData))) {
+    return 'That reply changed your data, so it can\'t be retried. Send a new message instead.';
+  }
+  return null;
+}
+
+interface AgentRun {
+  userId: string;
+  message: string;
+  conversationId?: string;
+  /** Replace the last exchange instead of adding to it (retry / edit last message) */
+  retry?: boolean;
+  signal: AbortSignal;
+  emit: (event: 'start' | 'token' | 'tool_start' | 'tool_done', data: any) => void;
+}
+
+async function runAgent(setup: Extract<AgentSetup, { ok: true }>, run: AgentRun) {
+  const { openai, model, systemPrompt, ctx } = setup;
+  const { userId, signal, emit } = run;
+
+  const conversation = run.conversationId
+    ? db.select().from(aiConversations)
+        .where(and(eq(aiConversations.id, run.conversationId), eq(aiConversations.userId, userId)))
+        .get()
+    : null;
+  let history: StoredMessage[] = conversation ? safeJsonParse<StoredMessage[]>(conversation.messages, []) : [];
+  if (run.retry) {
+    const start = lastExchangeStart(history);
+    if (start >= 0) history = history.slice(0, start);
+  }
+
+  // Known from the start, so the client can confirm cards or stop mid-reply
+  const conversationId = conversation?.id ?? generateId();
+  const isNew = !conversation;
+  emit('start', { conversationId });
+
+  const llmMessages: OpenAI.ChatCompletionMessageParam[] = [
+    { role: 'system', content: systemPrompt },
+    ...historyToLlm(history),
+    { role: 'user', content: run.message },
+  ];
+
+  const state = { streaming: true };
+  const executedTools: StoredToolCall[] = [];
+  let fullText = '';
+  let stepHasText = false;
+  const onDelta = (text: string) => {
+    // Separate text from different model calls in this turn
+    if (!stepHasText && fullText && !fullText.endsWith('\n')) {
+      fullText += '\n\n';
+      emit('token', { delta: '\n\n' });
+    }
+    stepHasText = true;
+    fullText += text;
+    emit('token', { delta: text });
+  };
+
+  let stopped = false;
+  let failure: unknown = null;
+  try {
+    let answered = false;
+    for (let i = 0; i < MAX_ITERATIONS && !answered; i++) {
+      stepHasText = false;
+      const step = await completeStep(openai, {
+        model,
         messages: llmMessages,
         tools: AI_TOOLS,
         tool_choice: 'auto',
         temperature: 0.5,
-        max_tokens: 1200,
-      });
+        max_tokens: MAX_TOKENS,
+      }, signal, state, onDelta);
 
-      const responseMessage = completion.choices[0]?.message;
-      if (!responseMessage) break;
-
-      llmMessages.push(responseMessage);
-
-      if (responseMessage.tool_calls && responseMessage.tool_calls.length > 0) {
-        for (const toolCall of responseMessage.tool_calls) {
-          const fnName = toolCall.function.name;
-          let fnArgs = {};
-          try { fnArgs = JSON.parse(toolCall.function.arguments); } catch {}
-
-          const cardId = `card_${fnName}_${generateId().slice(0, 6)}`;
-          const rawResult = await executeTool(request.userId, fnName, fnArgs);
-
-          executedTools.push({ cardId, name: fnName, args: fnArgs, result: rawResult });
-
-          const toolResponsePayload = Array.isArray(rawResult)
-            ? { cardId, items: rawResult }
-            : (typeof rawResult === 'object' && rawResult !== null ? { cardId, ...rawResult } : { cardId, result: rawResult });
-
-          llmMessages.push({
-            role: 'tool',
-            tool_call_id: toolCall.id,
-            content: JSON.stringify(toolResponsePayload),
-          });
-        }
-      } else {
-        finalAssistantMessage = responseMessage.content ?? '';
+      if (step.toolCalls.length === 0) {
+        answered = true;
         break;
       }
-    }
+      if (signal.aborted) throw new Error('Stopped by the user');
 
-    if (!finalAssistantMessage && executedTools.length > 0) {
-      const synthesis = await openai.chat.completions.create({
-        model: userSettings.aiModel,
-        messages: llmMessages,
-        tool_choice: 'none',
-        temperature: 0.5,
-        max_tokens: 1200,
+      const calls = step.toolCalls.map((tc) => ({ ...tc, id: tc.id || `call_${generateId().slice(0, 9)}` }));
+      llmMessages.push({
+        role: 'assistant',
+        content: step.content || null,
+        tool_calls: calls.map((tc) => ({ id: tc.id, type: 'function' as const, function: { name: tc.name, arguments: tc.arguments || '{}' } })),
       });
-      finalAssistantMessage = synthesis.choices[0]?.message?.content ?? '';
-    }
-    if (!finalAssistantMessage) {
-      finalAssistantMessage = 'I analyzed your query and performed the requested actions.';
-    }
 
-    const assistantRecord: { role: 'assistant'; content: string; toolCalls?: typeof executedTools } = {
-      role: 'assistant',
-      content: finalAssistantMessage,
-    };
-    if (executedTools.length > 0) assistantRecord.toolCalls = executedTools;
+      for (const tc of calls) {
+        // Don't start another tool (which may change data) after the user pressed Stop
+        if (signal.aborted) throw new Error('Stopped by the user');
+        let args: Record<string, any> = {};
+        try { args = JSON.parse(tc.arguments || '{}') ?? {}; } catch {}
+        const cardId = `card_${tc.name}_${generateId().slice(0, 6)}`;
+        emit('tool_start', { cardId, name: tc.name, args });
 
-    messages.push(assistantRecord as any);
+        const result = needsConfirmation(tc.name, args)
+          ? await previewAction(userId, tc.name, args).catch((err) => ({ error: String(err?.message ?? err) }))
+          : await runToolSafely(userId, tc.name, args, ctx);
+        const item: StoredToolCall = { cardId, toolCallId: tc.id, name: tc.name, args, result };
+        executedTools.push(item);
+        emit('tool_done', item);
 
-    const ts = now();
-    if (!conversation) {
-      const convId = generateId();
-      const title = body.data.message.slice(0, 60) + (body.data.message.length > 60 ? '...' : '');
-      db.insert(aiConversations).values({
-        id: convId,
-        userId: request.userId,
-        title,
-        messages: JSON.stringify(messages),
-        createdAt: ts,
-        updatedAt: ts,
-      }).run();
-      conversation = db.select().from(aiConversations).where(eq(aiConversations.id, convId)).get()!;
-    } else {
-      db.update(aiConversations).set({ messages: JSON.stringify(messages), updatedAt: ts }).where(eq(aiConversations.id, conversation.id)).run();
+        llmMessages.push({
+          role: 'tool',
+          tool_call_id: tc.id,
+          content: compactToolResult(toolPayload(cardId, result), MAX_TURN_TOOL_CHARS),
+        });
+      }
     }
 
-    return reply.send({
-      conversationId: conversation.id,
-      message: finalAssistantMessage,
-      toolCalls: executedTools.length > 0 ? executedTools : undefined,
-      role: 'assistant',
-    });
+    // Ran out of tool rounds without a final answer: ask for one without tools
+    if (!answered) {
+      stepHasText = false;
+      await completeStep(openai, { model, messages: llmMessages, temperature: 0.5, max_tokens: MAX_TOKENS }, signal, state, onDelta);
+    }
+  } catch (err) {
+    if (signal.aborted) stopped = true;
+    else failure = err;
+  }
+
+  let finalText = fullText.trim();
+  if (stopped) finalText = finalText ? `${finalText}\n\n_Stopped._` : '_Stopped._';
+  else if (failure && !finalText && executedTools.length === 0) throw failure;
+  else if (failure) finalText = `${finalText}\n\n_The reply was cut short by an error: ${failure instanceof Error ? failure.message : String(failure)}_`.trim();
+  if (!finalText) finalText = 'I analyzed your query and performed the requested actions.';
+
+  // Save even when stopped or failed part-way, so changes the tools made are in the history
+  const assistantRecord: StoredMessage = { role: 'assistant', content: finalText };
+  if (executedTools.length > 0) assistantRecord.toolCalls = executedTools;
+  const messages: StoredMessage[] = [...history, { role: 'user', content: run.message }, assistantRecord];
+  saveConversation(userId, conversationId, !isNew, messages, isNew ? run.message : (conversation?.title ?? run.message));
+
+  return {
+    isNew,
+    conversationId,
+    message: finalText,
+    toolCalls: executedTools.length > 0 ? executedTools : undefined,
+  };
+}
+
+/** Ask the model for a short title for a new conversation. Returns null on any failure. */
+async function generateTitle(setup: Extract<AgentSetup, { ok: true }>, userId: string, conversationId: string, question: string, answer: string) {
+  try {
+    const completion = await setup.openai.chat.completions.create({
+      model: setup.model,
+      messages: [
+        { role: 'system', content: 'Write a short title of at most 6 words for this conversation. Reply with the title only: no quotes, no trailing punctuation, no emojis.' },
+        { role: 'user', content: `User: ${question.slice(0, 500)}\n\nAssistant: ${answer.replace(/\[CARD:[\w-]+\]/g, '').slice(0, 800)}` },
+      ],
+      temperature: 0.3,
+      max_tokens: 24,
+    }, { signal: AbortSignal.timeout(10000) });
+    const title = (completion.choices[0]?.message?.content ?? '')
+      .split('\n')[0].replace(/^["'*#\s]+|["'*.\s]+$/g, '').slice(0, 60).trim();
+    if (!title) return null;
+    db.update(aiConversations).set({ title })
+      .where(and(eq(aiConversations.id, conversationId), eq(aiConversations.userId, userId))).run();
+    return title;
+  } catch {
+    return null;
+  }
+}
+
+/** Abort the model call if the client goes away before the reply is sent. */
+function abortOnDisconnect(raw: import('http').ServerResponse) {
+  const controller = new AbortController();
+  raw.on('close', () => {
+    if (!raw.writableEnded) controller.abort();
   });
+  return controller.signal;
+}
 
-  // POST /api/ai/chat-stream — Real-time Server-Sent Events (SSE) stream
-  fastify.post('/chat-stream', async (request, reply) => {
-    const body = z.object({
-      message: z.string().min(1).max(2000),
-      conversationId: z.string().optional(),
-    }).safeParse(request.body);
+const chatBody = z.object({
+  message: z.string().min(1).max(2000),
+  conversationId: z.string().optional(),
+  retry: z.boolean().optional(),
+});
+
+const aiRoutes: FastifyPluginAsync = async (fastify) => {
+  // POST /api/ai/chat
+  fastify.post('/chat', async (request, reply) => {
+    const body = chatBody.safeParse(request.body);
     if (!body.success) return reply.code(400).send({ error: 'Invalid input' });
 
-    const userSettings = db.select().from(settings).where(eq(settings.userId, request.userId)).get();
-    if (!userSettings?.aiApiKey || !userSettings?.aiEndpoint || !userSettings?.aiModel) {
-      return reply.code(400).send({ error: 'AI is not configured. Please set up your AI provider in Settings.' });
+    if (body.data.retry) {
+      const blocked = retryBlockedReason(request.userId, body.data.conversationId);
+      if (blocked) return reply.code(409).send({ error: blocked });
     }
+    const setup = await prepareAgent(request.userId);
+    if (!setup.ok) return reply.code(setup.code).send({ error: setup.error });
 
-    let aiApiKey: string;
-    try {
-      aiApiKey = decryptField(userSettings.aiApiKey, aiKeyContext(request.userId))!;
-    } catch (err) {
-      if (err instanceof FieldDecryptionError) {
-        return reply.code(500).send({ error: 'Your saved AI API key could not be decrypted. Please re-enter it in Settings.' });
-      }
-      throw err;
+    const result = await runAgent(setup, {
+      userId: request.userId,
+      message: body.data.message,
+      conversationId: body.data.conversationId,
+      retry: body.data.retry,
+      signal: abortOnDisconnect(reply.raw),
+      emit: () => {},
+    });
+    const title = result.isNew ? await generateTitle(setup, request.userId, result.conversationId, body.data.message, result.message) : null;
+    return reply.send({ ...result, ...(title ? { title } : {}), role: 'assistant' });
+  });
+
+  // POST /api/ai/chat-stream — Server-Sent Events: tool_start, tool_done, token, done, error
+  fastify.post('/chat-stream', async (request, reply) => {
+    const body = chatBody.safeParse(request.body);
+    if (!body.success) return reply.code(400).send({ error: 'Invalid input' });
+
+    if (body.data.retry) {
+      const blocked = retryBlockedReason(request.userId, body.data.conversationId);
+      if (blocked) return reply.code(409).send({ error: blocked });
     }
-
-    const userCurrency = await getUserCurrency(request.userId);
-    const systemPrompt = getSystemPrompt(userCurrency, todayString(userSettings.timezone), userSettings.timezone || 'UTC');
+    const setup = await prepareAgent(request.userId);
+    if (!setup.ok) return reply.code(setup.code).send({ error: setup.error });
 
     reply.raw.setHeader('Content-Type', 'text/event-stream');
     reply.raw.setHeader('Cache-Control', 'no-cache');
@@ -1298,169 +1802,85 @@ const aiRoutes: FastifyPluginAsync = async (fastify) => {
     // response after headers/SSE data have already been flushed.
     reply.hijack();
 
-    let streamClosed = false;
-    const closeStream = () => {
-      if (streamClosed) return;
-      streamClosed = true;
-      try {
-        if (!reply.raw.destroyed && !reply.raw.writableEnded) reply.raw.end();
-      } catch {}
-    };
-
     const sendSSE = (event: string, data: any) => {
-      if (streamClosed || reply.raw.destroyed || reply.raw.writableEnded) return;
+      if (reply.raw.destroyed || reply.raw.writableEnded) return;
       try {
         reply.raw.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
       } catch {}
     };
 
     try {
-      const openai = new OpenAI({
-        apiKey: aiApiKey,
-        baseURL: userSettings.aiEndpoint,
-        // SSRF guard: checks the real IP at connect time (incl. redirects)
-        httpAgent: guardedAgent(userSettings.aiEndpoint, userMayReachPrivate(request.userId)),
+      const result = await runAgent(setup, {
+        userId: request.userId,
+        message: body.data.message,
+        conversationId: body.data.conversationId,
+        retry: body.data.retry,
+        signal: abortOnDisconnect(reply.raw),
+        emit: sendSSE,
       });
-
-      let conversation = body.data.conversationId
-        ? db.select().from(aiConversations)
-            .where(and(eq(aiConversations.id, body.data.conversationId), eq(aiConversations.userId, request.userId)))
-            .get()
-        : null;
-
-      const rawHistory: Array<{ role: 'user' | 'assistant'; content: string; toolCalls?: any }> = conversation
-        ? JSON.parse(conversation.messages as string)
-        : [];
-
-      const messages = [...rawHistory, { role: 'user' as const, content: body.data.message }];
-
-      const sanitizedHistory: OpenAI.ChatCompletionMessageParam[] = messages.map(m => {
-        if (m.role === 'user') return { role: 'user', content: m.content };
-        return { role: 'assistant', content: m.content || '' };
-      });
-
-      const llmMessages: OpenAI.ChatCompletionMessageParam[] = [
-        { role: 'system', content: systemPrompt },
-        ...sanitizedHistory,
-      ];
-
-      let iterations = 0;
-      let finalAssistantMessage = '';
-      const executedTools: Array<{ cardId: string; name: string; args: any; result: any }> = [];
-
-      while (iterations < 20) {
-        iterations++;
-
-        const completion = await openai.chat.completions.create({
-          model: userSettings.aiModel,
-          messages: llmMessages,
-          tools: AI_TOOLS,
-          tool_choice: 'auto',
-          temperature: 0.5,
-          max_tokens: 1200,
-        });
-
-        const responseMessage = completion.choices[0]?.message;
-        if (!responseMessage) break;
-
-        llmMessages.push(responseMessage);
-
-        if (responseMessage.tool_calls && responseMessage.tool_calls.length > 0) {
-          for (const toolCall of responseMessage.tool_calls) {
-            const fnName = toolCall.function.name;
-            let fnArgs = {};
-            try { fnArgs = JSON.parse(toolCall.function.arguments); } catch {}
-
-            const cardId = `card_${fnName}_${generateId().slice(0, 6)}`;
-
-            sendSSE('tool_start', { cardId, name: fnName, args: fnArgs });
-
-            const rawResult = await executeTool(request.userId, fnName, fnArgs);
-            const item = { cardId, name: fnName, args: fnArgs, result: rawResult };
-            executedTools.push(item);
-
-            sendSSE('tool_done', item);
-
-            const toolResponsePayload = Array.isArray(rawResult)
-              ? { cardId, items: rawResult }
-              : (typeof rawResult === 'object' && rawResult !== null ? { cardId, ...rawResult } : { cardId, result: rawResult });
-
-            llmMessages.push({
-              role: 'tool',
-              tool_call_id: toolCall.id,
-              content: JSON.stringify(toolResponsePayload),
-            });
-          }
-        } else {
-          finalAssistantMessage = responseMessage.content ?? '';
-
-          const chunkSize = 8;
-          for (let i = 0; i < finalAssistantMessage.length; i += chunkSize) {
-            const delta = finalAssistantMessage.slice(i, i + chunkSize);
-            sendSSE('token', { delta });
-            await new Promise(r => setTimeout(r, 12));
-          }
-          break;
-        }
+      sendSSE('done', result);
+      // Name new chats after the reply is shown, so it doesn't hold up the answer
+      if (result.isNew && !reply.raw.destroyed) {
+        const title = await generateTitle(setup, request.userId, result.conversationId, body.data.message, result.message);
+        if (title) sendSSE('title', { conversationId: result.conversationId, title });
       }
-
-      if (!finalAssistantMessage && executedTools.length > 0) {
-        const synthesis = await openai.chat.completions.create({
-          model: userSettings.aiModel,
-          messages: llmMessages,
-          tool_choice: 'none',
-          temperature: 0.5,
-          max_tokens: 1200,
-        });
-        finalAssistantMessage = synthesis.choices[0]?.message?.content ?? '';
-
-        const chunkSize = 8;
-        for (let i = 0; i < finalAssistantMessage.length; i += chunkSize) {
-          const delta = finalAssistantMessage.slice(i, i + chunkSize);
-          sendSSE('token', { delta });
-          await new Promise(r => setTimeout(r, 12));
-        }
-      }
-      if (!finalAssistantMessage) {
-        finalAssistantMessage = 'I analyzed your query and performed the requested actions.';
-      }
-
-      const assistantRecord: { role: 'assistant'; content: string; toolCalls?: typeof executedTools } = {
-        role: 'assistant',
-        content: finalAssistantMessage,
-      };
-      if (executedTools.length > 0) assistantRecord.toolCalls = executedTools;
-
-      messages.push(assistantRecord as any);
-
-      const ts = now();
-      if (!conversation) {
-        const convId = generateId();
-        const title = body.data.message.slice(0, 60) + (body.data.message.length > 60 ? '...' : '');
-        db.insert(aiConversations).values({
-          id: convId,
-          userId: request.userId,
-          title,
-          messages: JSON.stringify(messages),
-          createdAt: ts,
-          updatedAt: ts,
-        }).run();
-        conversation = db.select().from(aiConversations).where(eq(aiConversations.id, convId)).get()!;
-      } else {
-        db.update(aiConversations).set({ messages: JSON.stringify(messages), updatedAt: ts }).where(eq(aiConversations.id, conversation.id)).run();
-      }
-
-      sendSSE('done', {
-        conversationId: conversation.id,
-        message: finalAssistantMessage,
-        toolCalls: executedTools.length > 0 ? executedTools : undefined,
-      });
     } catch (err) {
       request.log.error({ err }, 'chat-stream failed');
       sendSSE('error', { message: err instanceof Error ? err.message : String(err) });
     } finally {
-      closeStream();
+      try {
+        if (!reply.raw.destroyed && !reply.raw.writableEnded) reply.raw.end();
+      } catch {}
     }
+  });
+
+  // POST /api/ai/conversations/:id/actions/:cardId — confirm or cancel a pending change
+  fastify.post('/conversations/:id/actions/:cardId', async (request, reply) => {
+    const { id, cardId } = request.params as { id: string; cardId: string };
+    const body = z.object({ decision: z.enum(['confirm', 'cancel']) }).safeParse(request.body);
+    if (!body.success) return reply.code(400).send({ error: 'Invalid input' });
+
+    const load = () => {
+      const conv = db.select().from(aiConversations)
+        .where(and(eq(aiConversations.id, id), eq(aiConversations.userId, request.userId)))
+        .get();
+      if (!conv) return null;
+      const messages = safeJsonParse<StoredMessage[]>(conv.messages, []);
+      const call = messages.flatMap((m) => m.toolCalls ?? []).find((c) => c.cardId === cardId);
+      return { messages, call };
+    };
+    const save = (messages: StoredMessage[]) =>
+      db.update(aiConversations).set({ messages: JSON.stringify(messages), updatedAt: now() }).where(eq(aiConversations.id, id)).run();
+
+    const loaded = load();
+    if (!loaded?.call) return reply.code(404).send({ error: 'Not found' });
+    const { messages, call } = loaded;
+    if (call.result?.status !== 'needs_confirmation') {
+      return reply.code(409).send({ error: 'This change was already handled.', toolCall: call });
+    }
+    const pending = call.result;
+
+    if (body.data.decision === 'cancel') {
+      call.result = { status: 'cancelled', action: call.name, title: pending.title, details: pending.details, message: 'Cancelled by the user. Nothing was changed.' };
+      save(messages);
+      return reply.send({ toolCall: call });
+    }
+
+    // Mark it running before doing anything async, so a double click can't run it twice
+    call.result = { ...pending, status: 'running' };
+    save(messages);
+
+    const result = await runToolSafely(request.userId, call.name, call.args, getToolCtx(request.userId));
+    const finalResult = result?.error
+      ? { ...result, status: 'failed', action: call.name, title: pending.title, details: pending.details }
+      : { ...result, status: 'confirmed', title: pending.title, details: pending.details };
+
+    // Re-read in case the conversation changed while the tool ran
+    const fresh = load();
+    const target = fresh?.call ?? call;
+    target.result = finalResult;
+    save(fresh?.messages ?? messages);
+    return reply.send({ toolCall: target });
   });
 
   // GET /api/ai/conversations
@@ -1485,7 +1905,18 @@ const aiRoutes: FastifyPluginAsync = async (fastify) => {
       .where(and(eq(aiConversations.id, id), eq(aiConversations.userId, request.userId)))
       .get();
     if (!conv) return reply.code(404).send({ error: 'Not found' });
-    return reply.send({ ...conv, messages: JSON.parse(conv.messages as string) });
+    return reply.send({ ...conv, messages: safeJsonParse<StoredMessage[]>(conv.messages, []) });
+  });
+
+  // PATCH /api/ai/conversations/:id — rename
+  fastify.patch('/conversations/:id', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const body = z.object({ title: z.string().trim().min(1).max(80) }).safeParse(request.body);
+    if (!body.success) return reply.code(400).send({ error: 'Title must be 1–80 characters' });
+    const res = db.update(aiConversations).set({ title: body.data.title })
+      .where(and(eq(aiConversations.id, id), eq(aiConversations.userId, request.userId))).run();
+    if (res.changes === 0) return reply.code(404).send({ error: 'Not found' });
+    return reply.send({ id, title: body.data.title });
   });
 
   // DELETE /api/ai/conversations/:id

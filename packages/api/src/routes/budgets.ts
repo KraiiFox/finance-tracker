@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { db } from '../db/index.js';
 import { budgets, transactions, categories } from '../db/schema.js';
 import { eq, and, gte, lte } from 'drizzle-orm';
-import { generateId, now, startOfPeriod, endOfPeriod } from '../utils/helpers.js';
+import { generateId, now, periodBounds } from '../utils/helpers.js';
 import { getUserCurrency, sumIntoCurrency } from '../services/currency.js';
 
 const BudgetSchema = z.object({
@@ -50,8 +50,8 @@ const budgetRoutes: FastifyPluginAsync = async (fastify) => {
       for (const budget of activeBudgets) {
         if (!periodMap.has(budget.period)) {
           periodMap.set(budget.period, {
-            start: startOfPeriod(budget.period).toISOString().slice(0, 10),
-            end: endOfPeriod(budget.period).toISOString().slice(0, 10),
+            start: periodBounds(budget.period).start,
+            end: periodBounds(budget.period).end,
           });
         }
       }

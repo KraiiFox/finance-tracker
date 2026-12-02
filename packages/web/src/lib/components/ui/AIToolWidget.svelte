@@ -1,13 +1,84 @@
 <script lang="ts">
-  import { formatCurrency } from '$lib/stores';
+  import { formatCurrency, toasts } from '$lib/stores';
+  import { api } from '$lib/api/client';
+  import LoadingSpinner from './LoadingSpinner.svelte';
+  import { getAiCardActions } from './aiCardActions';
+
+  const actions = getAiCardActions();
 
   export interface ToolCallItem {
+    cardId?: string;
     name: string;
     args: Record<string, any>;
     result: any;
   }
 
-  let { toolCalls = [] } = $props<{ toolCalls: ToolCallItem[] }>();
+  let { toolCalls = [], conversationId = null, onResolve } = $props<{
+    toolCalls: ToolCallItem[];
+    /** Needed to confirm or cancel a pending change */
+    conversationId?: string | null;
+    onResolve?: (cardId: string, result: any) => void;
+  }>();
+
+  // Changes the assistant proposed that need the user's OK, and what became of them
+  const CONFIRM_STATES = new Set(['needs_confirmation', 'running', 'confirmed', 'cancelled', 'failed']);
+  let resolving = $state<Record<string, boolean>>({});
+
+  async function resolve(call: ToolCallItem, decision: 'confirm' | 'cancel') {
+    if (!call.cardId || !conversationId || resolving[call.cardId]) return;
+    resolving[call.cardId] = true;
+    try {
+      const res = await api.ai.resolveAction(conversationId, call.cardId, decision);
+      onResolve?.(call.cardId, res.toolCall.result);
+      if (decision === 'confirm' && res.toolCall.result?.status === 'failed') {
+        toasts.error('Change failed', res.toolCall.result.error);
+      }
+    } catch (err) {
+      toasts.error('Could not apply change', err instanceof Error ? err.message : undefined);
+    } finally {
+      resolving[call.cardId] = false;
+    }
+  }
+
+  /** Link to the Transactions page with the same filters the assistant searched with */
+  function transactionsLink(args: Record<string, any> = {}): string {
+    const p = new URLSearchParams();
+    if (args.search) p.set('search', String(args.search));
+    if (args.type) p.set('type', String(args.type));
+    if (args.startDate) p.set('from', String(args.startDate));
+    if (args.endDate) p.set('to', String(args.endDate));
+    if (args.minAmount != null) p.set('minAmount', String(args.minAmount));
+    if (args.maxAmount != null) p.set('maxAmount', String(args.maxAmount));
+    if (args.tag) p.set('tag', String(args.tag));
+    if (args.categoryName) p.set('category', String(args.categoryName));
+    if (args.paymentMethodName) p.set('paymentMethod', String(args.paymentMethodName));
+    const q = p.toString();
+    return q ? `/transactions?${q}` : '/transactions';
+  }
+
+  // Bills paid from a card in this session, by bill id
+  let paidBills = $state<Record<string, string>>({});
+  let payingBill = $state<string | null>(null);
+
+  async function markBillPaid(bill: { id: string; name: string }) {
+    if (payingBill) return;
+    payingBill = bill.id;
+    try {
+      const res = await api.bills.markPaid(bill.id);
+      paidBills[bill.id] = res.bill?.nextDueDate ?? '';
+      toasts.success(`${bill.name} marked as paid`);
+    } catch (err) {
+      toasts.error('Could not mark bill paid', err instanceof Error ? err.message : undefined);
+    } finally {
+      payingBill = null;
+    }
+  }
+
+  /** search_transactions results: an object with `transactions` (or a bare array in older chats) */
+  function txList(result: any): any[] {
+    if (Array.isArray(result)) return result;
+    return Array.isArray(result?.transactions) ? result.transactions : [];
+  }
 
   const FREQ_LABELS: Record<string, string> = {
     daily: 'Daily', weekly: 'Weekly', biweekly: 'Every 2 Weeks',
@@ -37,35 +108,83 @@
 {#if toolCalls.length > 0}
   <div class="embedded-cards">
     {#each toolCalls as call}
-      {#if call.result && !call.result.error}
+      {#if CONFIRM_STATES.has(call.result?.status)}
+        {@const st = call.result.status}
+        {@const busy = st === 'running' || (call.cardId ? resolving[call.cardId] : false)}
+        <div class="confirm-card {st}">
+          <div class="confirm-head">
+            <span class="confirm-title">{call.result.title ?? call.name.replace(/_/g, ' ')}</span>
+            {#if st === 'confirmed'}<span class="confirm-state ok">Done</span>
+            {:else if st === 'cancelled'}<span class="confirm-state">Cancelled</span>
+            {:else if st === 'failed'}<span class="confirm-state bad">Failed</span>
+            {:else}<span class="confirm-state warn">Needs your OK</span>{/if}
+          </div>
+          {#if call.result.details?.length}
+            <ul class="confirm-details">
+              {#each call.result.details as d}<li>{d}</li>{/each}
+            </ul>
+          {/if}
+          {#if st === 'needs_confirmation' || st === 'running'}
+            <div class="confirm-actions">
+              <button class="btn btn-secondary btn-sm" disabled={busy || !conversationId} onclick={() => resolve(call, 'cancel')}>Cancel</button>
+              <button class="btn btn-primary btn-sm" disabled={busy || !conversationId} onclick={() => resolve(call, 'confirm')}
+                title={conversationId ? undefined : 'Wait for the reply to finish'}>
+                {#if busy}<LoadingSpinner size={14} color="currentColor" />{/if}
+                Confirm
+              </button>
+            </div>
+          {:else if st === 'failed'}
+            <p class="confirm-note bad">{call.result.error}</p>
+          {:else if st === 'cancelled'}
+            <p class="confirm-note">Nothing was changed.</p>
+          {:else if call.result.message}
+            <p class="confirm-note">{call.result.message}</p>
+          {/if}
+        </div>
+
+      {:else if call.result && !call.result.error}
 
         <!-- 1. search_transactions -->
-        {#if call.name === 'search_transactions' && Array.isArray(call.result) && call.result.length > 0}
+        {#if call.name === 'search_transactions' && txList(call.result).length > 0}
+          {@const txs = txList(call.result)}
+          {@const total = call.result.matchCount ?? txs.length}
           <div class="data-card">
             <div class="data-card-header">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
               </svg>
-              Matched Transactions ({call.result.length})
+              Matched Transactions ({total})
+              {#if call.result.expenseTotal || call.result.incomeTotal}
+                <span class="header-total">
+                  {#if call.result.expenseTotal}-{formatCurrency(call.result.expenseTotal, call.result.currency)}{/if}
+                  {#if call.result.incomeTotal}{call.result.expenseTotal ? ' · ' : ''}+{formatCurrency(call.result.incomeTotal, call.result.currency)}{/if}
+                </span>
+              {/if}
             </div>
             <div class="tx-list">
-              {#each call.result.slice(0, 10) as tx}
-                <div class="tx-row">
+              {#each txs.slice(0, 10) as tx}
+                <button type="button" class="tx-row clickable" disabled={!actions || !tx.id} onclick={() => actions?.openTransaction(tx.id)}>
                   <span class="tx-date">{tx.date}</span>
                   <span class="tx-desc">{tx.description}</span>
                   {#if tx.categoryName}
                     <span class="cat-pill">{tx.categoryName}</span>
+                  {:else}
+                    <span></span>
                   {/if}
                   <span class="tx-amount" class:income={tx.type === 'income'}>
                     {tx.type === 'income' ? '+' : '-'}{formatCurrency(tx.amount, tx.currency)}
                   </span>
-                </div>
+                </button>
               {/each}
-              {#if call.result.length > 10}
-                <div class="tx-row-more">+{call.result.length - 10} more transactions</div>
-              {/if}
             </div>
+            <a class="card-footer-link" href={transactionsLink(call.args)}>
+              {total > 10 ? `View all ${total} in Transactions` : 'Open in Transactions'}
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+            </a>
           </div>
+
+        {:else if call.name === 'search_transactions'}
+          <div class="generic-empty">No matching transactions.</div>
 
         <!-- 2. get_spending_by_category -->
         {:else if call.name === 'get_spending_by_category' && call.result?.categories?.length > 0}
@@ -102,12 +221,13 @@
             </div>
             <div class="budget-grid">
               {#each call.result as b}
-                {@const pct = Math.min(b.percentage ?? 0, 100)}
+                {@const used = b.percentage ?? 0}
+                {@const pct = Math.min(used, 100)}
                 {@const color = pct < 75 ? 'var(--color-income)' : pct < 90 ? 'var(--color-warning)' : 'var(--color-expense)'}
                 <div class="budget-row">
                   <div class="budget-meta">
                     <span class="budget-name">{b.name}</span>
-                    <span class="budget-pct" style="color:{color}">{pct}%</span>
+                    <span class="budget-pct" style="color:{color}">{used}%</span>
                   </div>
                   <div class="bar-track">
                     <div class="bar-fill" style="width:{pct}%;background:{color}"></div>
@@ -182,11 +302,22 @@
             </div>
             <div class="tx-list">
               {#each call.result as bill}
-                <div class="tx-row">
+                <div class="tx-row bill-row">
                   <span class="tx-desc font-medium">{bill.name}</span>
-                  <span class="cat-pill">{FREQ_LABELS[bill.frequency] ?? bill.frequency}</span>
-                  <span class="text-xs text-muted">Due {bill.nextDueDate}</span>
+                  <span class="text-xs text-muted">{FREQ_LABELS[bill.frequency] ?? bill.frequency} · Due {paidBills[bill.id] || bill.nextDueDate}</span>
                   <span class="tx-amount">{formatCurrency(bill.amount, bill.currency)}</span>
+                  {#if bill.id && bill.isActive !== false}
+                    {#if paidBills[bill.id] !== undefined}
+                      <span class="paid-tag">Paid</span>
+                    {:else}
+                      <button class="row-btn" disabled={payingBill !== null} onclick={() => markBillPaid(bill)}>
+                        {#if payingBill === bill.id}<LoadingSpinner size={11} color="currentColor" />{/if}
+                        Mark paid
+                      </button>
+                    {/if}
+                  {:else}
+                    <span></span>
+                  {/if}
                 </div>
               {/each}
             </div>
@@ -277,9 +408,9 @@
 
         <!-- 11. Actions & Mutation Cards -->
         {:else if call.result?.action === 'add_transaction' || call.name === 'add_transaction'}
-          <div class="action-card">
+          <button type="button" class="action-card clickable" disabled={!actions || !call.result.id} onclick={() => actions?.openTransaction(call.result.id)}>
             <div class="action-badge" class:income={call.result.type === 'income'}>
-              {call.result.type === 'income' ? '↑' : '↓'}
+              {#if call.result.type === 'income'}<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>{:else}<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M19 12l-7 7-7-7"/></svg>{/if}
             </div>
             <div class="action-info">
               <div class="action-title">{call.result.description || call.args.description}</div>
@@ -288,11 +419,11 @@
             <div class="action-amount" class:income={call.result.type === 'income'}>
               {call.result.type === 'income' ? '+' : '-'}{formatCurrency(call.result.amount || call.args.amount, call.result.currency || call.args.currency)}
             </div>
-          </div>
+          </button>
 
         {:else if call.result?.action === 'add_recurring_bill' || call.name === 'add_recurring_bill'}
           <div class="action-card">
-            <div class="action-badge bill">🔁</div>
+            <div class="action-badge bill"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg></div>
             <div class="action-info">
               <div class="action-title">{call.result.name || call.args.name}</div>
               <div class="action-sub">{FREQ_LABELS[call.result.frequency || call.args.frequency] ?? call.args.frequency} · Next due {call.result.nextDueDate || call.args.nextDueDate}</div>
@@ -301,8 +432,8 @@
           </div>
 
         {:else if call.result?.action === 'mark_bill_paid' || call.name === 'mark_bill_paid'}
-          <div class="action-card">
-            <div class="action-badge paid">✓</div>
+          <button type="button" class="action-card clickable" disabled={!actions || !call.result.transactionId} onclick={() => actions?.openTransaction(call.result.transactionId)}>
+            <div class="action-badge paid"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></div>
             <div class="action-info">
               <div class="action-title">{call.result.billName || call.args.billName} — paid</div>
               <div class="action-sub">Paid {call.result.paidDate || 'today'}{call.result.nextDueDate ? ` · Next due ${call.result.nextDueDate}` : ''}</div>
@@ -310,11 +441,11 @@
             {#if call.result.amount}
               <div class="action-amount">{formatCurrency(call.result.amount, call.result.currency)}</div>
             {/if}
-          </div>
+          </button>
 
         {:else if call.result?.action === 'create_budget' || call.name === 'create_budget'}
           <div class="action-card">
-            <div class="action-badge budget">◎</div>
+            <div class="action-badge budget"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></svg></div>
             <div class="action-info">
               <div class="action-title">{call.result.name || call.args.name}</div>
               <div class="action-sub">Budget · {call.result.period || call.args.period || 'monthly'}</div>
@@ -324,7 +455,7 @@
 
         {:else if call.result?.action === 'create_category' || call.name === 'create_category'}
           <div class="action-card">
-            <div class="action-badge category">🏷️</div>
+            <div class="action-badge category"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" aria-hidden="true"><path d="M12 2H2v10l9.3 9.3a1 1 0 0 0 1.4 0l7.3-7.3a1 1 0 0 0 0-1.4z"/><circle cx="7" cy="7" r="1.2"/></svg></div>
             <div class="action-info">
               <div class="action-title">{call.result.name || call.args.name}</div>
               <div class="action-sub">Category created</div>
@@ -333,7 +464,7 @@
 
         {:else if call.result?.success && call.result.message}
           <div class="generic-success">
-            <span class="check-icon">✓</span>
+            <span class="check-icon"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span>
             {call.result.message}
           </div>
 
@@ -538,6 +669,30 @@
     text-align: center;
   }
 
+  /* Clickable rows and cards */
+  button.tx-row, button.action-card { width: 100%; text-align: left; font: inherit; color: inherit; background: none; border-left: 0; border-right: 0; border-top: 0; }
+  button.action-card { background: var(--color-bg-elevated); border: 1px solid var(--color-border); }
+  .clickable:not(:disabled) { cursor: pointer; transition: background-color 0.15s ease; }
+  .clickable:not(:disabled):hover { background: var(--color-bg-hover); }
+  .clickable:focus-visible { outline: none; box-shadow: var(--ring); }
+  .clickable:disabled { cursor: default; }
+  .card-footer-link {
+    display: flex; align-items: center; justify-content: center; gap: 6px;
+    padding: 8px 12px; border-top: 1px solid var(--color-border);
+    font-size: 0.786rem; font-weight: 700; color: var(--color-accent);
+  }
+  .card-footer-link:hover { background: var(--color-bg-hover); }
+  .bill-row { grid-template-columns: 1fr auto auto auto; }
+  .row-btn {
+    display: inline-flex; align-items: center; gap: 5px;
+    height: 24px; padding: 0 10px; border-radius: 999px;
+    font-size: 0.714rem; font-weight: 800;
+    background: var(--color-bg-card); color: var(--color-text-primary); border: 1px solid var(--color-border);
+  }
+  .row-btn:hover:not(:disabled) { background: var(--color-bg-hover); }
+  .row-btn:disabled { opacity: 0.6; }
+  .paid-tag { font-size: 0.714rem; font-weight: 800; color: var(--color-income); padding: 0 6px; }
+
   /* Category bars */
   .cat-bars { padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
   .cat-row { display: flex; flex-direction: column; gap: 4px; }
@@ -628,6 +783,34 @@
   }
   .action-amount.income { color: var(--color-income); }
   .action-period { font-size: 0.714rem; font-weight: 400; color: var(--color-text-muted); }
+
+  /* Confirm card */
+  .confirm-card {
+    padding: 12px 14px;
+    border-radius: 14px;
+    background: var(--color-bg-elevated);
+    border: 1px solid var(--color-warning);
+    display: flex; flex-direction: column; gap: 8px;
+  }
+  .confirm-card.confirmed { border-color: color-mix(in srgb, var(--color-income) 40%, transparent); }
+  .confirm-card.cancelled { border-color: var(--color-border); opacity: 0.8; }
+  .confirm-card.failed { border-color: var(--color-expense); }
+  .confirm-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .confirm-title { font-weight: 700; font-size: 0.9rem; color: var(--color-text-primary); min-width: 0; overflow-wrap: anywhere; }
+  .confirm-state {
+    flex-shrink: 0; font-size: 0.714rem; font-weight: 800; padding: 2px 8px; border-radius: 999px;
+    background: var(--color-bg-card); color: var(--color-text-muted);
+  }
+  .confirm-state.warn { background: var(--color-warning-subtle); color: var(--color-warning); }
+  .confirm-state.ok { background: var(--color-income-subtle); color: var(--color-income); }
+  .confirm-state.bad { background: var(--color-expense-subtle); color: var(--color-expense); }
+  .confirm-details { margin: 0; padding-left: 18px; font-size: 0.82rem; color: var(--color-text-secondary); display: flex; flex-direction: column; gap: 2px; }
+  .confirm-actions { display: flex; justify-content: flex-end; gap: 8px; }
+  .confirm-actions .btn { display: inline-flex; align-items: center; gap: 6px; }
+  .confirm-note { margin: 0; font-size: 0.82rem; color: var(--color-text-muted); }
+  .confirm-note.bad { color: var(--color-expense); }
+  .header-total { margin-left: auto; font-weight: 700; color: var(--color-text-primary); }
+  .generic-empty { padding: 8px 12px; font-size: 0.82rem; color: var(--color-text-muted); background: var(--color-bg-elevated); border-radius: 10px; }
 
   /* Generic success */
   .generic-success {

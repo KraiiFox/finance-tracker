@@ -3,9 +3,10 @@ import { z } from 'zod';
 import { db } from '../db/index.js';
 import { transactions, categories, paymentMethods, recurringBills, budgets, users, settings } from '../db/schema.js';
 import { eq, and, gte, lte, sql, desc, like } from 'drizzle-orm';
-import { startOfPeriod, endOfPeriod, safeJsonParse } from '../utils/helpers.js';
+import { periodBounds, safeJsonParse } from '../utils/helpers.js';
 import { getUserCurrency, sumIntoCurrency, convertAmount } from '../services/currency.js';
 import { buildDeepReport } from '../services/deepAnalytics.js';
+import { isDeductibleExpense } from '../services/tax.js';
 
 const analyticsRoutes: FastifyPluginAsync = async (fastify) => {
   // GET /api/analytics/deep?month=YYYY-MM — full analytical report for one month
@@ -20,8 +21,8 @@ const analyticsRoutes: FastifyPluginAsync = async (fastify) => {
       period: z.enum(['weekly', 'monthly', 'quarterly', 'yearly']).default('monthly'),
     }).parse(request.query);
 
-    const start = startOfPeriod(query.period).toISOString().slice(0, 10);
-    const end = endOfPeriod(query.period).toISOString().slice(0, 10);
+    const start = periodBounds(query.period).start;
+    const end = periodBounds(query.period).end;
 
     const conditions = [
       eq(transactions.userId, request.userId),
@@ -101,8 +102,8 @@ const analyticsRoutes: FastifyPluginAsync = async (fastify) => {
 
     if (!start || !end) {
       if (query.period !== 'all') {
-        start = startOfPeriod(query.period).toISOString().slice(0, 10);
-        end = endOfPeriod(query.period).toISOString().slice(0, 10);
+        start = periodBounds(query.period).start;
+        end = periodBounds(query.period).end;
       }
     }
 
@@ -187,8 +188,8 @@ const analyticsRoutes: FastifyPluginAsync = async (fastify) => {
 
     if (!start || !end) {
       if (query.period !== 'all') {
-        start = startOfPeriod(query.period).toISOString().slice(0, 10);
-        end = endOfPeriod(query.period).toISOString().slice(0, 10);
+        start = periodBounds(query.period).start;
+        end = periodBounds(query.period).end;
       }
     }
 
@@ -311,8 +312,8 @@ const analyticsRoutes: FastifyPluginAsync = async (fastify) => {
       period: z.enum(['weekly', 'monthly', 'quarterly', 'yearly']).default('monthly'),
     }).parse(request.query);
 
-    const start = startOfPeriod(query.period).toISOString().slice(0, 10);
-    const end = endOfPeriod(query.period).toISOString().slice(0, 10);
+    const start = periodBounds(query.period).start;
+    const end = periodBounds(query.period).end;
 
     const [incCat, expCat, allTx] = await Promise.all([
       db.select({
@@ -455,7 +456,7 @@ const analyticsRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.get('/insights', async (request, reply) => {
     const now = new Date();
     const thisMonthStart = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().slice(0, 10);
-    const thisMonthEnd = endOfPeriod('monthly').toISOString().slice(0, 10);
+    const thisMonthEnd = periodBounds('monthly').end;
     const lastMonthStart = new Date(now.getFullYear(), now.getMonth() - 1, 1).toISOString().slice(0, 10);
     const lastMonthEnd = new Date(now.getFullYear(), now.getMonth(), 0).toISOString().slice(0, 10);
 
@@ -571,8 +572,8 @@ const analyticsRoutes: FastifyPluginAsync = async (fastify) => {
   // GET /api/analytics/daily
   fastify.get('/daily', async (request, reply) => {
     const query = z.object({
-      from: z.string().default(startOfPeriod('monthly').toISOString().slice(0, 10)),
-      to: z.string().default(endOfPeriod('monthly').toISOString().slice(0, 10)),
+      from: z.string().default(periodBounds('monthly').start),
+      to: z.string().default(periodBounds('monthly').end),
     }).parse(request.query);
 
     const userCurrency = await getUserCurrency(request.userId);
@@ -640,16 +641,7 @@ const analyticsRoutes: FastifyPluginAsync = async (fastify) => {
     const totalExpenses = await sumIntoCurrency(expenseTx, userCurrency);
 
     // Classify Deductible Items with IRS Schedule C line codes & LHDN Relief codes
-    const deductibleTransactions = expenseTx.filter(t => {
-      const tags: string[] = t.tags || [];
-      const hasTaxTag = tags.some(tag => {
-        const l = tag.toLowerCase();
-        return l.includes('tax') || l.includes('business') || l.includes('work') || l.includes('deductible');
-      });
-      const cat = t.categoryName?.toLowerCase() ?? '';
-      const isDeductibleCat = cat.includes('business') || cat.includes('health') || cat.includes('education') || cat.includes('services') || cat.includes('electronics');
-      return hasTaxTag || isDeductibleCat;
-    }).map(t => {
+    const deductibleTransactions = expenseTx.filter(isDeductibleExpense).map(t => {
       const cat = t.categoryName?.toLowerCase() ?? '';
       const desc = t.description.toLowerCase();
       let irsCategory = 'Line 27a (Other Expenses)';
