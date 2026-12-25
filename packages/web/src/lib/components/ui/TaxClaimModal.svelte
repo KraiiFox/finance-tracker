@@ -7,7 +7,7 @@
   import { rm, STATUS_BADGE, STATUS_LABEL } from '$lib/tax';
 
   /** What the form was opened for: a new claim, a spotted purchase, or an existing claim */
-  export type ClaimTarget = { suggestion?: TaxSuggestion; claim?: TaxClaim };
+  export type ClaimTarget = { reliefId?: string; suggestion?: TaxSuggestion; claim?: TaxClaim };
   interface Props {
     open: boolean;
     year: number;
@@ -31,7 +31,7 @@
     if (!open) return;
     const { claim, suggestion } = target;
     untrack(() => {
-      reliefId = claim?.reliefId ?? suggestion?.reliefId ?? '';
+      reliefId = claim?.reliefId ?? suggestion?.reliefId ?? target.reliefId ?? '';
       description = claim?.description ?? suggestion?.description ?? '';
       amount = claim?.amount ?? suggestion?.amount ?? null;
       date = claim?.date ?? suggestion?.date ?? '';
@@ -50,12 +50,6 @@
     if (relief.conditions.some((c) => answers[c.id] === 'no')) return 'does_not_qualify';
     return relief.conditions.every((c) => answers[c.id] === 'yes') ? 'qualifies' : 'needs_info';
   });
-  const OUTCOME: Record<TaxClaimStatus, string> = {
-    qualifies: 'This will count towards your reliefs.',
-    needs_info: 'You can save now and answer the rest later. It won’t count until then.',
-    does_not_qualify: 'One of your answers rules this out, so it won’t count.',
-  };
-
   async function save(e: SubmitEvent) {
     e.preventDefault();
     if (saving || !relief) return;
@@ -102,7 +96,7 @@
         {/each}
       </select>
       {#if relief}
-        <p class="hint">{relief.summary} {relief.fixed ? `Amount: ${rm(relief.limit, 0)}.` : `Limit: ${rm(relief.limit, 0)} a year.`}</p>
+        <p class="hint">{relief.fixed ? rm(relief.limit, 0) : `Up to ${rm(relief.limit, 0)} a year`}</p>
         {#if relief.check}<p class="hint warn">{relief.check}</p>{/if}
       {/if}
     </div>
@@ -117,7 +111,7 @@
           <label class="form-label" for="tc-amt">Amount (RM)</label>
           <input id="tc-amt" class="form-input" type="number" inputmode="decimal" min="0.01" step="0.01" bind:value={amount} required />
           {#if target.suggestion && target.suggestion.originalCurrency !== 'MYR'}
-            <p class="hint">Paid {target.suggestion.originalCurrency} {target.suggestion.originalAmount.toFixed(2)}. {target.suggestion.amount === null ? 'No exchange rate was available, so enter the RM amount.' : 'Converted at today’s rate, so check it against your statement.'}</p>
+            <p class="hint">Paid {target.suggestion.originalCurrency} {target.suggestion.originalAmount.toFixed(2)}. {target.suggestion.amount === null ? 'Enter it in RM.' : 'Check the RM amount.'}</p>
           {/if}
         </div>
       {/if}
@@ -141,15 +135,14 @@
           </div>
         {/each}
       </fieldset>
-      <div class="outcome" role="status"><span class="badge {STATUS_BADGE[status]}">{STATUS_LABEL[status]}</span><span>{OUTCOME[status]}</span></div>
-      <p class="hint">Keep for 7 years: {relief.documents}.</p>
+      <div class="outcome" role="status"><span class="badge {STATUS_BADGE[status]}">{STATUS_LABEL[status]}</span></div>
     {/if}
     {#if target.claim}
-      <ReceiptList {receipts} target="claim" targetId={target.claim.id} addLabel="Add proof" onchange={(r) => { receipts = r; onsaved(); }} />
+      <ReceiptList {receipts} target="claim" targetId={target.claim.id} addLabel="Add receipt" onchange={(r) => { receipts = r; onsaved(); }} />
     {/if}
 
     <div class="form-actions">
-      {#if target.claim}<button type="button" class="btn btn-ghost del" onclick={remove}>{confirmDelete ? 'Press again to delete' : 'Delete'}</button>{/if}
+      {#if target.claim}<button type="button" class="btn btn-ghost del" onclick={remove}>{confirmDelete ? 'Delete?' : 'Delete'}</button>{/if}
       <button type="button" class="btn btn-secondary" onclick={onclose}>Cancel</button>
       <button class="btn btn-primary" disabled={saving || !relief}>Save</button>
     </div>

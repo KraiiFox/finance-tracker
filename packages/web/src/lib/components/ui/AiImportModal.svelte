@@ -197,7 +197,7 @@
       </div>
 
       {#if error}<p class="err" role="alert">{error}</p>{/if}
-      <p class="privacy">The file is sent to the AI provider you set up in Settings so it can be read. Nothing is saved until you add it. Don't import payslips or tax forms here unless your AI runs on your own computer.</p>
+      <p class="privacy">The file is sent to the AI provider you set up in Settings so it can be read. Nothing is saved until you add it.</p>
     </div>
 
   {:else if step === 'reading'}
@@ -243,7 +243,7 @@
         {/each}
       </ul>
       {#if original && rows.length === 1}
-        <label class="check-all"><input type="checkbox" bind:checked={keepReceipt} /> Keep the file with this transaction</label>
+        <label class="check-all"><input type="checkbox" bind:checked={keepReceipt} /> Keep receipt</label>
       {/if}
     </div>
   {/if}

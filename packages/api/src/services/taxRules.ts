@@ -58,8 +58,8 @@ export interface TaxYear {
 }
 
 const c = (id: string, text: string): Condition => ({ id, text });
-const FOR_FAMILY = c('who', 'It was for you, your spouse or your child');
-const NOT_REIMBURSED = c('paid', 'You paid for it yourself and nobody paid you back');
+const FOR_FAMILY = c('who', 'For you, your spouse or child');
+const NOT_REIMBURSED = c('paid', 'You paid and weren\'t reimbursed');
 
 const HASIL_RELIEFS = { label: 'HASiL: tax reliefs', url: 'https://www.hasil.gov.my/en/individual/individual-life-cycle/income-declaration/tax-reliefs/' };
 const HASIL_RATES = { label: 'HASiL: tax rates', url: 'https://www.hasil.gov.my/en/individual/individual-life-cycle/income-declaration/tax-rate/' };
@@ -79,8 +79,8 @@ const RELIEFS_2026: Relief[] = [
     id: 'lifestyle', name: 'Lifestyle', group: 'Everyday', limit: 2500,
     summary: 'Books, a computer, smartphone or tablet, and home internet bills.',
     conditions: [
-      c('item', 'It is a book or publication, a computer, smartphone or tablet, a home internet bill in your name, or a self-improvement course'),
-      c('personal', 'It is for personal use, not for a business'),
+      c('item', 'Book, computer, phone, tablet, home internet or short course'),
+      c('personal', 'Not for business'),
       FOR_FAMILY, NOT_REIMBURSED,
     ],
     documents: 'Receipt or internet bill',
@@ -90,8 +90,8 @@ const RELIEFS_2026: Relief[] = [
     id: 'sports', name: 'Sports', group: 'Everyday', limit: 1000,
     summary: 'Sports equipment, gym membership, court hire and competition fees.',
     conditions: [
-      c('item', 'It is sports equipment, a gym membership, facility hire, sports training or a competition fee (sports clothes and shoes do not count)'),
-      c('who', 'It was for you, your spouse, your child or your parent'), NOT_REIMBURSED,
+      c('item', 'Equipment, gym, court hire, training or competition fee (not clothes or shoes)'),
+      c('who', 'For you, your spouse, child or parent'), NOT_REIMBURSED,
     ],
     documents: 'Receipt',
     keywords: ['gym', 'fitness', 'decathlon', 'badminton', 'futsal', 'pickleball', 'swimming', 'marathon', 'racket', 'dumbbell'],
@@ -100,7 +100,7 @@ const RELIEFS_2026: Relief[] = [
     id: 'tourism', name: 'Domestic tourism', group: 'Everyday', limit: 1000,
     summary: 'Entry fees to Malaysian attractions and cultural or arts programmes. A special relief for Visit Malaysia 2026.',
     conditions: [
-      c('item', 'It is an entry fee to an attraction, museum, park, or cultural or arts programme in Malaysia (hotels and tour packages do not count)'),
+      c('item', 'Entry fee in Malaysia (not a hotel or tour)'),
       NOT_REIMBURSED,
     ],
     documents: 'Ticket or receipt',
@@ -110,9 +110,9 @@ const RELIEFS_2026: Relief[] = [
     id: 'ev_home', name: 'EV charging, food waste and home CCTV', group: 'Home', limit: 2500,
     summary: 'EV charging equipment, food waste composting or grinding machines, and household CCTV.',
     conditions: [
-      c('item', 'It is EV charging equipment or fees, a food waste composter or grinder, or CCTV for your home'),
-      c('personal', 'It is not for a business'),
-      c('once', 'You have not claimed the same thing too recently (CCTV or a food waste grinder: once every 2 years; a composter: once every 3 years)'),
+      c('item', 'EV charging, food waste machine or home CCTV'),
+      c('personal', 'Not for business'),
+      c('once', 'Not claimed recently (CCTV or grinder: 2 years, composter: 3 years)'),
       NOT_REIMBURSED,
     ],
     documents: 'Receipt', keywords: ['ev charging', 'ev charger', 'chargev', 'gentari', 'composter', 'cctv'],
@@ -143,8 +143,8 @@ const RELIEFS_2026: Relief[] = [
     id: 'medical', name: 'Medical expenses', group: 'Medical', limit: 10000,
     summary: 'Serious disease and fertility treatment. Dental, check-ups and vaccines have their own smaller limits inside this one. Ordinary clinic visits do not count.',
     conditions: [
-      c('item', 'It was treatment for a serious disease, or fertility treatment'),
-      c('cert', 'A registered doctor certified it'),
+      c('item', 'Serious disease or fertility treatment'),
+      c('cert', 'Certified by a doctor'),
       FOR_FAMILY, NOT_REIMBURSED,
     ],
     documents: 'Receipt and doctor\'s certification',
@@ -153,8 +153,8 @@ const RELIEFS_2026: Relief[] = [
     id: 'dental', name: 'Dental treatment', group: 'Medical', limit: 1000, parent: 'medical',
     summary: 'Dental examination and treatment. Cosmetic work such as whitening does not count.',
     conditions: [
-      c('item', 'It was a dental check or treatment, not cosmetic work'),
-      c('dentist', 'It was done by a registered dentist'),
+      c('item', 'Check-up or treatment, not cosmetic'),
+      c('dentist', 'By a registered dentist'),
       FOR_FAMILY, NOT_REIMBURSED,
     ],
     documents: 'Receipt from the dentist', keywords: ['dental', 'dentist', 'pergigian', 'orthodontic', 'braces'],
@@ -163,7 +163,7 @@ const RELIEFS_2026: Relief[] = [
     id: 'checkup', name: 'Medical check-up', group: 'Medical', limit: 1000, parent: 'medical',
     summary: 'Full medical check-up, disease screening, mental health consultation and self-test devices.',
     conditions: [
-      c('item', 'It was a full check-up, a disease detection test, a mental health consultation or a self-health-monitoring device (not an ordinary clinic visit)'),
+      c('item', 'Full check-up, screening test, mental health visit or health monitor (not a normal clinic visit)'),
       FOR_FAMILY, NOT_REIMBURSED,
     ],
     documents: 'Receipt', keywords: ['health screening', 'medical check', 'medical checkup', 'pathlab', 'bp healthcare', 'blood test', 'psychologist', 'psychiatrist', 'counselling'],
@@ -171,7 +171,7 @@ const RELIEFS_2026: Relief[] = [
   {
     id: 'vaccination', name: 'Vaccination', group: 'Medical', limit: 1000, parent: 'medical',
     summary: 'Vaccines registered in Malaysia.',
-    conditions: [c('item', 'It was a vaccine approved in Malaysia (NPRA)'), FOR_FAMILY, NOT_REIMBURSED],
+    conditions: [c('item', 'Vaccine approved in Malaysia'), FOR_FAMILY, NOT_REIMBURSED],
     documents: 'Receipt', keywords: ['vaccine', 'vaccination', 'vaksin'],
   },
   {
@@ -184,8 +184,8 @@ const RELIEFS_2026: Relief[] = [
     id: 'parents_medical', name: 'Parents\' and grandparents\' medical care', group: 'Family', limit: 8000,
     summary: 'Medical treatment, dental, special needs and carer expenses for parents or grandparents.',
     conditions: [
-      c('who', 'It was for your parent or grandparent who lives in Malaysia'),
-      c('cert', 'A registered doctor certified the condition or treatment'),
+      c('who', 'For a parent or grandparent living in Malaysia'),
+      c('cert', 'Certified by a doctor'),
       NOT_REIMBURSED,
     ],
     documents: 'Receipt and doctor\'s certification',
@@ -193,7 +193,7 @@ const RELIEFS_2026: Relief[] = [
   {
     id: 'parents_checkup', name: 'Parents\' and grandparents\' check-up or vaccine', group: 'Family', limit: 1000, parent: 'parents_medical',
     summary: 'Full medical check-up and vaccination for parents or grandparents.',
-    conditions: [c('who', 'It was for your parent or grandparent who lives in Malaysia'), NOT_REIMBURSED],
+    conditions: [c('who', 'For a parent or grandparent living in Malaysia'), NOT_REIMBURSED],
     documents: 'Receipt',
   },
   {
@@ -207,9 +207,9 @@ const RELIEFS_2026: Relief[] = [
     summary: 'Course fees for yourself. Below master\'s level, only certain fields count.',
     conditions: [
       c('self', 'The fees are for your own course'),
-      c('field', 'It is a master\'s or PhD, or a course in law, accounting, Islamic finance, or a technical, vocational, industrial, scientific or technology field'),
-      c('institution', 'The institution or professional body is recognised by the Malaysian government'),
-      c('paid', 'You paid the fees yourself (not a sponsor or scholarship)'),
+      c('field', 'Master\'s, PhD, or a law, finance, technical, science or tech course'),
+      c('institution', 'Government-recognised institution'),
+      c('paid', 'You paid, not a sponsor or scholarship'),
     ],
     documents: 'Fee receipt', keywords: ['tuition fee', 'university', 'universiti', 'college fee', 'course fee', 'semester fee', 'exam fee'],
   },
@@ -218,7 +218,7 @@ const RELIEFS_2026: Relief[] = [
     summary: 'Upskilling or self-enhancement courses. Counts inside the education limit.',
     conditions: [
       c('self', 'The course was for you'),
-      c('approved', 'The course is recognised by the Department of Skills Development'),
+      c('approved', 'Recognised by the Department of Skills Development'),
       NOT_REIMBURSED,
     ],
     documents: 'Fee receipt', keywords: ['certification', 'bootcamp', 'training course', 'workshop'],
@@ -233,7 +233,7 @@ const RELIEFS_2026: Relief[] = [
     id: 'life_insurance', name: 'Life insurance or voluntary EPF', group: 'Savings and insurance', limit: 3000,
     summary: 'Life insurance or family takaful premiums, or voluntary EPF contributions.',
     conditions: [
-      c('item', 'It is a life insurance or family takaful premium, or a voluntary EPF contribution'),
+      c('item', 'Life insurance, family takaful or voluntary EPF'),
       c('who', 'The policy covers you, your spouse or your child'),
       NOT_REIMBURSED,
     ],
@@ -242,7 +242,7 @@ const RELIEFS_2026: Relief[] = [
   {
     id: 'medical_insurance', name: 'Education and medical insurance', group: 'Savings and insurance', limit: 4000,
     summary: 'Premiums for medical or education insurance.',
-    conditions: [c('item', 'It is a medical or education insurance premium (not car, travel or life cover)'), FOR_FAMILY, NOT_REIMBURSED],
+    conditions: [c('item', 'Medical or education cover (not car, travel or life)'), FOR_FAMILY, NOT_REIMBURSED],
     documents: 'Yearly premium statement', keywords: ['medical insurance', 'medical card', 'health insurance', 'dental insurance', 'education insurance'],
   },
   {
@@ -333,7 +333,7 @@ export const TAX_YEARS: TaxYear[] = [
       parents_checkup: { name: 'Parents\' and grandparents\' check-up', summary: 'Full medical check-up for parents or grandparents.' },
       life_insurance: {
         conditions: [
-          c('item', 'It is a life insurance or family takaful premium, or a voluntary EPF contribution'),
+          c('item', 'Life insurance, family takaful or voluntary EPF'),
           c('who', 'The policy covers you or your spouse (children count from YA 2026)'), NOT_REIMBURSED,
         ],
       },
@@ -343,7 +343,7 @@ export const TAX_YEARS: TaxYear[] = [
       },
       child_learning: { limit: 6000 },
       ev_home: { name: 'EV charging and food waste composting', summary: 'EV charging equipment and food waste composting machines.',
-        conditions: [c('item', 'It is EV charging equipment or fees, or a food waste composting machine for your home'), c('personal', 'It is not for a business'), NOT_REIMBURSED],
+        conditions: [c('item', 'EV charging or food waste composter'), c('personal', 'Not for business'), NOT_REIMBURSED],
         keywords: ['ev charging', 'ev charger', 'chargev', 'gentari', 'composter'] },
     }),
   },
@@ -373,8 +373,8 @@ export const TAX_YEARS: TaxYear[] = [
       lifestyle: {
         summary: 'Books, a computer, smartphone or tablet, home internet, AI subscriptions, and adopting or vaccinating a pet.',
         conditions: [
-          c('item', 'It is a book or publication, a computer, smartphone or tablet, a home internet bill in your name, an AI subscription, or a pet adoption, vaccination or sterilisation from a registered shelter or vet'),
-          c('personal', 'It is for personal use, not for a business'), FOR_FAMILY, NOT_REIMBURSED,
+          c('item', 'Book, computer, phone, tablet, home internet, AI subscription, or pet adoption or vet care'),
+          c('personal', 'Not for business'), FOR_FAMILY, NOT_REIMBURSED,
         ],
         keywords: [...RELIEFS_2026.find((r) => r.id === 'lifestyle')!.keywords!, 'chatgpt', 'openai', 'claude', 'anthropic', 'gemini', 'veterinary', 'vet'],
         check: 'Which AI subscriptions count has not been confirmed.',

@@ -78,10 +78,9 @@
   let k = $derived(data?.calculation);
   let undecided = $derived(data?.claims.filter((c) => c.status === 'needs_info') ?? []);
   let topReliefs = $derived(data?.reliefs.filter((r) => !r.parent) ?? []);
-  /** Start with what's in use, plus the everyday ones most people can claim */
-  const COMMON = new Set(['lifestyle', 'sports', 'tourism', 'medical', 'education', 'medical_insurance']);
+  /** Start with what's in use, plus the everyday ones */
+  const COMMON = new Set(['lifestyle', 'sports', 'medical']);
   let shownReliefs = $derived(topReliefs.filter((r) => showAll || r.allowed > 0 || COMMON.has(r.id)));
-  let missingProof = $derived(data?.claims.filter((c) => c.status === 'qualifies' && c.receipts.length === 0).length ?? 0);
 
   const subReliefs = (id: string) => data?.reliefs.filter((r) => r.parent === id) ?? [];
   const day = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
@@ -109,7 +108,7 @@
     <button class="line" onclick={() => openClaim({ claim: c })}>
       <span class="grow">
         <span class="t">{c.description}</span>
-        <span class="s">{c.reliefName}{c.date ? ` · ${day(c.date)}` : ''}{c.receipts.length ? ` · ${c.receipts.length} file${c.receipts.length === 1 ? '' : 's'}` : c.status === 'qualifies' ? ' · no proof attached' : ''}</span>
+        <span class="s">{c.reliefName}{c.date ? ` · ${day(c.date)}` : ''}{c.receipts.length ? ` · ${c.receipts.length} file${c.receipts.length === 1 ? '' : 's'}` : c.status === 'qualifies' ? ' · no receipt' : ''}</span>
       </span>
       <span class="badge {STATUS_BADGE[c.status]}">{STATUS_LABEL[c.status]}</span>
       <span class="amt">{rm(c.amount)}</span>
@@ -121,7 +120,6 @@
   <header class="page-header">
     <div class="page-title">
       <h1>Tax {year}</h1>
-      <p>Malaysian income tax for employees (Form BE). An estimate to prepare from, not a tax return.</p>
     </div>
     <div class="page-actions">
       {#if years.length}
@@ -129,7 +127,7 @@
           {#each years as y}<option value={y.year}>YA {y.year}{y.status === 'proposed' ? ' (proposed)' : ''}</option>{/each}
         </select>
       {/if}
-      <button class="btn btn-secondary" onclick={() => window.print()} disabled={!data}>Print worksheet</button>
+      <button class="btn btn-secondary" onclick={() => window.print()} disabled={!data}>Print</button>
     </div>
   </header>
 
@@ -139,30 +137,22 @@
     <div class="empty-state"><p>{error || 'Could not load your tax summary.'}</p><button class="btn btn-secondary" onclick={changeYear}>Try again</button></div>
   {:else}
     <div class="no-print stack">
-      {#if data.status === 'proposed'}<p class="notice">{data.note}</p>{/if}
-
       <section class="hero-card top">
         <div>
           {#if data.income.length === 0}
-            <div class="section-title">Estimated tax</div>
-            <div class="figure">Add your income to start</div>
-            <p class="sub">Enter a payslip or EA form and this page works out whether you owe anything.</p>
+            <div class="figure">Do you owe tax?</div>
             <button class="btn btn-accent" onclick={() => openIncome(null)}>Add income</button>
           {:else}
-            <div class="section-title">{k.balance < 0 ? 'Estimated refund' : 'Estimated tax still to pay'}</div>
+            <div class="section-title">{k.balance < 0 ? 'Estimated refund' : 'Estimated tax to pay'}</div>
             <div class="figure">{rm(Math.abs(k.balance))}</div>
-            <p class="sub">
-              {#if k.tax === 0}No tax is due on the income you’ve added.{:else}Your tax for the year is {rm(k.tax)}.{/if}
-              {#if k.pcb > 0}{rm(k.pcb)} was already taken from your pay as PCB.{/if}
-              {#if k.savedByClaims > 0}Your claims save you {rm(k.savedByClaims)}.{/if}
-            </p>
           {/if}
         </div>
         {#if data.income.length}
           <dl class="sums">
             <div><dt>Income</dt><dd>{rm(k.gross)}</dd></div>
             <div><dt>Reliefs</dt><dd>−{rm(k.totalRelief)}</dd></div>
-            <div><dt>Taxed on</dt><dd>{rm(k.chargeable)}</dd></div>
+            <div><dt>Tax</dt><dd>{rm(k.tax)}</dd></div>
+            {#if k.pcb > 0}<div><dt>Already paid (PCB)</dt><dd>−{rm(k.pcb)}</dd></div>{/if}
           </dl>
         {/if}
       </section>
@@ -170,13 +160,12 @@
       {#if data.suggestions.length || undecided.length}
         <section class="panel">
           <h2>To check</h2>
-          <p class="hint">Purchases that might reduce your tax. Everyday spending is left out.</p>
           <ul class="list">
             {#each data.suggestions as s (s.transactionId)}
               <li class="line static">
                 <span class="grow">
                   <span class="t">{s.description}</span>
-                  <span class="s">Maybe {s.reliefName} · {day(s.date)}</span>
+                  <span class="s">{s.reliefName}? · {day(s.date)}</span>
                 </span>
                 <span class="amt">{s.amount === null ? `${s.originalCurrency} ${s.originalAmount.toFixed(2)}` : rm(s.amount)}</span>
                 <span class="acts">
@@ -192,39 +181,31 @@
 
       <section class="panel">
         <div class="head">
-          <div><h2>Reliefs</h2><p class="hint">How much of each yearly limit you’ve used.</p></div>
+          <h2>Reliefs</h2>
           <button class="btn btn-secondary btn-sm" onclick={() => openClaim({})}>Add a claim</button>
         </div>
         <ul class="reliefs">
           {#each shownReliefs as r (r.id)}
             <li>
-              <div class="r-top">
-                <span class="t">{r.name}</span>
-                <span class="amt">{rm(r.allowed, 0)}<small>{r.perClaim ? ' (per child)' : ` of ${rm(r.limit, 0)}`}</small></span>
-              </div>
-              {#if !r.perClaim}<div class="track"><span style="width:{Math.min(100, (r.allowed / r.limit) * 100)}%"></span></div>{/if}
-              <p class="s">
-                {r.summary}
-                {#if r.claimed > r.allowed}{rm(r.claimed)} claimed, but only {rm(r.allowed, 0)} counts.{/if}
-              </p>
-              {#each subReliefs(r.id).filter((x) => x.allowed > 0) as x}
-                <p class="s inner">{x.name}: {rm(x.allowed, 0)} of {rm(x.limit, 0)}</p>
-              {/each}
-              {#if r.check}<p class="s warn">{r.check}</p>{/if}
+              <button class="relief" onclick={() => openClaim({ reliefId: r.id })} disabled={r.automatic || !!r.fromIncome}>
+                <span class="r-top">
+                  <span class="t">{r.name}</span>
+                  <span class="amt">{rm(r.allowed, 0)}{#if !r.perClaim}<small> / {r.limit.toLocaleString('en-MY')}</small>{/if}</span>
+                </span>
+                {#if !r.perClaim}<span class="track"><span style="width:{Math.min(100, (r.allowed / r.limit) * 100)}%"></span></span>{/if}
+              </button>
             </li>
           {/each}
         </ul>
-        <button class="btn btn-ghost btn-sm" onclick={() => (showAll = !showAll)}>{showAll ? 'Show fewer' : `Show all ${topReliefs.length} reliefs`}</button>
+        <button class="btn btn-ghost btn-sm" onclick={() => (showAll = !showAll)}>{showAll ? 'Show less' : 'Show all'}</button>
       </section>
 
       <section class="panel">
         <div class="head">
-          <div><h2>Income</h2><p class="hint">From payslips during the year, or the EA form your employer gives you after it ends.</p></div>
+          <h2>Income</h2>
           <button class="btn btn-secondary btn-sm" onclick={() => openIncome(null)}>Add income</button>
         </div>
-        {#if data.income.length === 0}
-          <p class="hint">Nothing added yet.</p>
-        {:else}
+        {#if data.income.length}
           <ul class="list">
             {#each data.income as r (r.id)}
               <li class="line static" class:off={!r.counted}>
@@ -246,15 +227,14 @@
 
       {#if data.claims.some((c) => c.status !== 'needs_info')}
         <section class="panel">
-          <h2>Checked claims</h2>
-          {#if missingProof}<p class="hint">{missingProof} {missingProof === 1 ? 'claim has' : 'claims have'} no proof attached. Keep proof for 7 years.</p>{/if}
+          <h2>Claims</h2>
           <ul class="list">{#each data.claims.filter((c) => c.status !== 'needs_info') as c (c.id)}{@render claimRow(c)}{/each}</ul>
         </section>
       {/if}
 
       {#if data.dismissed.length}
         <details class="panel">
-          <summary>Marked “not for tax” ({data.dismissed.length})</summary>
+          <summary>Not for tax ({data.dismissed.length})</summary>
           <ul class="list">
             {#each data.dismissed as d (d.id)}
               <li class="line static"><span class="grow"><span class="t">{d.description}</span></span><button class="btn btn-ghost btn-sm" onclick={() => restore(d.id)}>Undo</button></li>
@@ -264,8 +244,7 @@
       {/if}
 
       <p class="foot">
-        {#if data.status !== 'proposed'}{data.note}{/if} Assumes you are a Malaysian tax resident.
-        Sources: {#each data.sources as s, i}{i ? ', ' : ''}<a href={s.url} target="_blank" rel="noopener noreferrer">{s.label}</a>{/each}.
+        Estimate only{data.status === 'proposed' ? ', using proposed 2027 rules' : ''}. <a href={data.sources[0].url} target="_blank" rel="noopener noreferrer">HASiL rules</a>
       </p>
     </div>
 
@@ -316,20 +295,17 @@
   .stack { display: flex; flex-direction: column; gap: 16px; }
   .year { width: auto; }
   h2 { font-size: 1.143rem; font-weight: 800; letter-spacing: -0.02em; margin: 0; }
-  .hint { margin: 4px 0 0; font-size: 0.857rem; color: var(--color-text-muted); }
-  .notice { margin: 0; padding: 12px 16px; border-radius: var(--radius-lg); background: var(--color-warning-subtle); color: var(--color-warning); font-weight: 600; font-size: 0.893rem; }
 
   .top { display: flex; flex-direction: column; gap: 20px; }
   .top > * { position: relative; z-index: 1; }
-  .top .section-title, .top .sub { color: color-mix(in srgb, var(--color-on-hero) 80%, transparent); }
+  .top .section-title { color: color-mix(in srgb, var(--color-on-hero) 80%, transparent); }
   .figure { font-size: clamp(1.7rem, 6vw, 2.5rem); font-weight: 800; letter-spacing: -0.04em; line-height: 1.15; margin: 6px 0; font-variant-numeric: tabular-nums; }
-  .sub { margin: 0 0 4px; max-width: 56ch; }
   .top .btn { margin-top: 10px; }
   .sums { margin: 0; display: flex; flex-wrap: wrap; gap: 12px 36px; }
   .sums dt { font-size: 0.821rem; opacity: 0.8; }
   .sums dd { margin: 0; font-weight: 700; font-variant-numeric: tabular-nums; }
 
-  .head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+  .head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
   .head .btn { flex-shrink: 0; }
   .list { list-style: none; margin: 10px 0 0; padding: 0; }
   .list > li + li { border-top: 1px solid var(--color-border-subtle); }
@@ -340,15 +316,14 @@
   .grow { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
   .t { font-weight: 700; overflow-wrap: anywhere; }
   .s { margin: 0; font-size: 0.821rem; color: var(--color-text-muted); }
-  .s.warn { color: var(--color-warning); }
-  .s.inner { padding-left: 12px; }
   .amt { font-weight: 800; white-space: nowrap; font-variant-numeric: tabular-nums; }
-  .amt small { font-weight: 500; color: var(--color-text-muted); }
+  .amt small { margin-left: 3px; font-weight: 500; color: var(--color-text-muted); }
   .acts { display: flex; gap: 4px; }
 
-  .reliefs { list-style: none; margin: 16px 0 12px; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 20px 28px; }
+  .reliefs { list-style: none; margin: 16px 0 12px; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 8px 28px; }
   .reliefs + .btn { margin-left: -14px; }
-  .reliefs li { display: flex; flex-direction: column; gap: 6px; }
+  .relief { width: calc(100% + 16px); margin-inline: -8px; padding: 10px 8px; border-radius: 12px; display: flex; flex-direction: column; gap: 8px; text-align: left; color: inherit; }
+  .relief:not(:disabled):hover { background: var(--color-bg-hover); }
   .r-top { display: flex; justify-content: space-between; gap: 10px; }
   .track { height: 8px; border-radius: 999px; background: var(--color-bg-active); overflow: hidden; }
   .track span { display: block; height: 100%; border-radius: 999px; background: var(--color-income); }

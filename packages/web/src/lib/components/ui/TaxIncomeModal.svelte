@@ -34,12 +34,7 @@
   });
 
   const TYPES = [['payslip', 'Payslip'], ['ea_form', 'EA form'], ['other', 'Other']] as const;
-  const HINT = {
-    payslip: 'One month from one employer.',
-    ea_form: 'The whole year from one employer. It replaces any payslips you added for them.',
-    other: 'Anything else taxable from work, such as a bonus not on a payslip. Also use this for zakat you paid yourself (enter 0 as pay).',
-  };
-  const DEDUCTIONS: [Amounts, string][] = [['epf', 'EPF (your share)'], ['socso', 'SOCSO and EIS'], ['pcb', 'PCB (monthly tax)'], ['zakat', 'Zakat']];
+  const DEDUCTIONS: [Amounts, string][] = [['epf', 'EPF'], ['socso', 'SOCSO and EIS'], ['pcb', 'PCB (tax)'], ['zakat', 'Zakat']];
 
   async function save(e: SubmitEvent) {
     e.preventDefault();
@@ -70,7 +65,6 @@
           <button type="button" class="period-tab" class:active={source === id} aria-pressed={source === id} onclick={() => (source = id)}>{label}</button>
         {/each}
       </div>
-      <p class="hint">{HINT[source]}</p>
     </div>
     <div class="two">
       <div class="form-group">
@@ -87,7 +81,6 @@
     <div class="form-group">
       <label class="form-label" for="ti-gross">Pay before deductions (RM)</label>
       <input id="ti-gross" class="form-input" type="number" inputmode="decimal" min="0" step="0.01" bind:value={amounts.gross} required />
-      <p class="hint">Include an internship allowance. Leave out money your employer paid back to you for expenses.</p>
     </div>
     <div class="two">
       {#each DEDUCTIONS as [key, label]}
@@ -107,5 +100,4 @@
 <style>
   .f { display: flex; flex-direction: column; gap: 14px; }
   .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
-  .hint { margin: 6px 0 0; font-size: 0.821rem; color: var(--color-text-muted); }
 </style>
