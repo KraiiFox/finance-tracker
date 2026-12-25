@@ -163,3 +163,50 @@ export const automationRules = sqliteTable('automation_rules', {
   isActive: integer('is_active', { mode: 'boolean' }).notNull().default(true),
   createdAt: text('created_at').notNull(),
 });
+
+/** Employment income for tax: one row per payslip or EA form, amounts in RM */
+export const taxIncome = sqliteTable('tax_income', {
+  id: text('id').primaryKey(),
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  year: integer('year').notNull(),
+  month: integer('month'), // 1-12 for payslips, null for EA forms
+  employer: text('employer').notNull(),
+  source: text('source', { enum: ['payslip', 'ea_form', 'other'] }).notNull(),
+  gross: real('gross').notNull(),
+  epf: real('epf').notNull().default(0),
+  socso: real('socso').notNull().default(0),
+  pcb: real('pcb').notNull().default(0),
+  zakat: real('zakat').notNull().default(0),
+  notes: text('notes'),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+});
+
+/** Tax relief claims, amounts in RM. Eligibility is worked out from the answers, never stored. */
+export const taxClaims = sqliteTable('tax_claims', {
+  id: text('id').primaryKey(),
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  year: integer('year').notNull(),
+  reliefId: text('relief_id').notNull(),
+  transactionId: text('transaction_id').references(() => transactions.id, { onDelete: 'set null' }),
+  description: text('description').notNull(),
+  amount: real('amount').notNull(),
+  date: text('date'),
+  answers: text('answers').notNull().default('{}'), // JSON { conditionId: 'yes' | 'no' }
+  dismissed: integer('dismissed', { mode: 'boolean' }).notNull().default(false), // "not a tax item"
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+});
+
+/** Files kept as proof, stored under DATA_DIR/receipts */
+export const receipts = sqliteTable('receipts', {
+  id: text('id').primaryKey(),
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  transactionId: text('transaction_id').references(() => transactions.id, { onDelete: 'set null' }),
+  claimId: text('claim_id').references(() => taxClaims.id, { onDelete: 'set null' }),
+  incomeId: text('income_id').references(() => taxIncome.id, { onDelete: 'set null' }),
+  name: text('name').notNull(),
+  mime: text('mime').notNull(),
+  size: integer('size').notNull(),
+  createdAt: text('created_at').notNull(),
+});

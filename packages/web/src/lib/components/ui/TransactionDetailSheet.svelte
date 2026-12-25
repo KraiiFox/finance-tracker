@@ -1,6 +1,9 @@
 <script lang="ts">
   import Modal from './Modal.svelte';
   import MiniMap from './MiniMap.svelte';
+  import ReceiptList from './ReceiptList.svelte';
+  import type { ReceiptRef } from '$lib/api/client';
+  import { api } from '$lib/api/client';
   import type { Transaction } from '$lib/api/client';
   import { formatAmountWithConversion, toasts } from '$lib/stores';
   import { categoryIconEmoji } from './categoryIcons';
@@ -42,6 +45,13 @@
   let tx = $state<Transaction | null>(null);
   $effect(() => {
     if (transaction) tx = transaction;
+  });
+
+  let receipts = $state<ReceiptRef[]>([]);
+  $effect(() => {
+    const id = open ? transaction?.id : undefined;
+    receipts = [];
+    if (id) api.receipts.forTransaction(id).then((r) => { if (transaction?.id === id) receipts = r; }).catch(() => {});
   });
 
   let amount = $derived(tx ? formatAmountWithConversion(tx.amount, tx.currency) : null);
@@ -157,6 +167,10 @@
         {/if}
       </dl>
 
+      <div class="td-receipts">
+        <ReceiptList {receipts} target="transaction" targetId={tx.id} onchange={(r) => (receipts = r)} />
+      </div>
+
       <div class="td-actions">
         {#if hasCoords}
           <a class="btn btn-secondary" href={appleMapsUrl(tx.latitude!, tx.longitude!, place ?? tx.description)} target="_blank" rel="noopener noreferrer">
@@ -168,6 +182,9 @@
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/></svg>
             Ask AI
           </button>
+        {/if}
+        {#if tx.type === 'expense' && !$page.url.pathname.startsWith('/tax')}
+          <a class="btn btn-secondary" href="/tax?tx={tx.id}" onclick={onclose}>Claim for tax</a>
         {/if}
         <span class="td-spacer"></span>
         {#if ondelete}
@@ -256,6 +273,7 @@
   .td-notes-row { flex-direction: column; align-items: stretch !important; gap: 6px !important; }
   .td-notes { text-align: left !important; align-items: stretch !important; white-space: pre-wrap; font-weight: 500 !important; font-size: 0.893rem; line-height: 1.5; color: var(--color-text-secondary); }
 
+  .td-receipts { margin-top: 14px; }
   .td-actions { display: flex; align-items: center; gap: 8px; margin-top: 20px; flex-wrap: wrap; }
   .td-spacer { flex: 1; }
   .td-delete { color: var(--color-expense); }

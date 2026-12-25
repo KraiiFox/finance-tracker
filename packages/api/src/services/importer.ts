@@ -320,6 +320,8 @@ export interface ImportOptions {
 }
 
 export interface ImportResult {
+  /** Ids of the new transactions, in order */
+  ids: string[];
   imported: number;
   skipped: number;
   totals: { income: number; expense: number };
@@ -331,6 +333,7 @@ export async function importTransactions(userId: string, rows: ImportRow[], opti
   const defaultCurrency = await getUserCurrency(userId);
 
   let imported = 0;
+  const ids: string[] = [];
   let skipped = 0;
   let income = 0;
   let expense = 0;
@@ -390,6 +393,7 @@ export async function importTransactions(userId: string, rows: ImportRow[], opti
     else expense += normalized.amount;
 
     imported++;
+    ids.push(id);
 
     const created = db.select().from(transactions).where(eq(transactions.id, id)).get();
     if (created) {
@@ -399,7 +403,7 @@ export async function importTransactions(userId: string, rows: ImportRow[], opti
   }
 
   recordMatches(firedRules);
-  return { imported, skipped, totals: { income, expense } };
+  return { imported, ids, skipped, totals: { income, expense } };
 }
 
 export function summaryTotals(rows: ImportRow[]): { income: number; expense: number } {

@@ -10,6 +10,7 @@ import { extractTransactions } from '../services/aiExtract.js';
 import { guardedAgent, userMayReachPrivate } from '../services/outbound.js';
 import { decryptField, aiKeyContext } from '../services/fieldCrypto.js';
 import type { FastifyBaseLogger } from 'fastify';
+import { deleteOrphanedReceipts } from '../services/receipts.js';
 import { triggerWebhooks } from '../services/webhooks.js';
 import { applyRulesForNewTransaction, loadActiveRules, runRules, recordMatches } from '../services/automation.js';
 
@@ -492,6 +493,7 @@ const transactionRoutes: FastifyPluginAsync = async (fastify) => {
     if (!existing) return reply.code(404).send({ error: 'Not found' });
 
     db.delete(transactions).where(eq(transactions.id, id)).run();
+    deleteOrphanedReceipts(request.userId);
     await triggerWebhooks(request.userId, 'transaction.deleted', { id });
     return reply.code(204).send();
   });

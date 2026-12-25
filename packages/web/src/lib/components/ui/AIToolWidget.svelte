@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { rm } from '$lib/tax';
   import { formatCurrency, toasts } from '$lib/stores';
   import { api } from '$lib/api/client';
   import LoadingSpinner from './LoadingSpinner.svelte';
@@ -266,27 +267,27 @@
           </div>
 
         <!-- 5. generate_tax_report -->
-        {:else if call.name === 'generate_tax_report' && call.result?.grossIncome !== undefined}
+        {:else if call.name === 'generate_tax_report' && call.result?.estimatedTax !== undefined}
           <div class="data-card">
             <div class="data-card-header">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
                 <polyline points="14 2 14 8 20 8"/>
               </svg>
-              Tax Summary — {call.result.year}
+              Tax estimate, YA {call.result.year}
             </div>
             <div class="stat-row">
               <div class="stat-item">
-                <div class="stat-label">Gross Income</div>
-                <div class="stat-value income">{formatCurrency(call.result.grossIncome)}</div>
+                <div class="stat-label">Income</div>
+                <div class="stat-value income">{rm(call.result.income)}</div>
               </div>
               <div class="stat-item">
-                <div class="stat-label">Total Expenses</div>
-                <div class="stat-value expense">{formatCurrency(call.result.totalExpenses)}</div>
+                <div class="stat-label">Reliefs</div>
+                <div class="stat-value accent">{rm(call.result.totalRelief)}</div>
               </div>
               <div class="stat-item">
-                <div class="stat-label">Deductibles</div>
-                <div class="stat-value accent">{formatCurrency(call.result.totalDeductible)}</div>
+                <div class="stat-label">Estimated tax</div>
+                <div class="stat-value expense">{rm(call.result.estimatedTax)}</div>
               </div>
             </div>
           </div>

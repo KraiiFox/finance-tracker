@@ -2,10 +2,11 @@ import { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import argon2 from 'argon2';
 import { db } from '../db/index.js';
-import { users, refreshTokens, settings, transactions, recurringBills, budgets, categories, webhooks, automationRules, aiConversations } from '../db/schema.js';
+import { users, refreshTokens, settings, transactions, recurringBills, budgets, categories, webhooks, automationRules, aiConversations, taxIncome, taxClaims, receipts } from '../db/schema.js';
 import { eq, and, gt } from 'drizzle-orm';
 import { generateId, hashToken, now } from '../utils/helpers.js';
 import { getSystemSetting } from '../services/systemSettings.js';
+import { deleteAllReceiptFiles } from '../services/receipts.js';
 import { nanoid } from 'nanoid';
 
 const LoginSchema = z.object({
@@ -269,6 +270,10 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.post('/reset-data', async (request, reply) => {
     const uid = request.userId;
 
+    db.delete(receipts).where(eq(receipts.userId, uid)).run();
+    db.delete(taxClaims).where(eq(taxClaims.userId, uid)).run();
+    db.delete(taxIncome).where(eq(taxIncome.userId, uid)).run();
+    deleteAllReceiptFiles(uid);
     db.delete(transactions).where(eq(transactions.userId, uid)).run();
     db.delete(recurringBills).where(eq(recurringBills.userId, uid)).run();
     db.delete(budgets).where(eq(budgets.userId, uid)).run();
@@ -296,6 +301,7 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
 
     db.delete(refreshTokens).where(eq(refreshTokens.userId, uid)).run();
     db.delete(users).where(eq(users.id, uid)).run(); // FK ON DELETE CASCADE handles the rest
+    deleteAllReceiptFiles(uid);
 
     reply.clearCookie('refresh_token', { path: '/' });
     return reply.send({ success: true });

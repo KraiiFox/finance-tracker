@@ -210,6 +210,57 @@ export function runMigrations() {
     WHERE (actions IS NULL OR actions = '[]');
   `);
 
+  // Malaysian tax: income records, relief claims and stored receipts
+  sqlite.exec(`
+    CREATE TABLE IF NOT EXISTS tax_income (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      year INTEGER NOT NULL,
+      month INTEGER,
+      employer TEXT NOT NULL,
+      source TEXT NOT NULL CHECK(source IN ('payslip','ea_form','other')),
+      gross REAL NOT NULL,
+      epf REAL NOT NULL DEFAULT 0,
+      socso REAL NOT NULL DEFAULT 0,
+      pcb REAL NOT NULL DEFAULT 0,
+      zakat REAL NOT NULL DEFAULT 0,
+      notes TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS tax_claims (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      year INTEGER NOT NULL,
+      relief_id TEXT NOT NULL,
+      transaction_id TEXT REFERENCES transactions(id) ON DELETE SET NULL,
+      description TEXT NOT NULL,
+      amount REAL NOT NULL,
+      date TEXT,
+      answers TEXT NOT NULL DEFAULT '{}',
+      dismissed INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS receipts (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      transaction_id TEXT REFERENCES transactions(id) ON DELETE SET NULL,
+      claim_id TEXT REFERENCES tax_claims(id) ON DELETE SET NULL,
+      income_id TEXT REFERENCES tax_income(id) ON DELETE SET NULL,
+      name TEXT NOT NULL,
+      mime TEXT NOT NULL,
+      size INTEGER NOT NULL,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_tax_income_user ON tax_income(user_id, year);
+    CREATE INDEX IF NOT EXISTS idx_tax_claims_user ON tax_claims(user_id, year);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_tax_claims_tx ON tax_claims(transaction_id) WHERE transaction_id IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_receipts_user ON receipts(user_id);
+    CREATE INDEX IF NOT EXISTS idx_receipts_tx ON receipts(transaction_id);
+    CREATE INDEX IF NOT EXISTS idx_receipts_claim ON receipts(claim_id);
+  `);
+
   // Global (non-per-user) settings — e.g. allow_registration
   sqlite.exec(`
     CREATE TABLE IF NOT EXISTS app_settings (

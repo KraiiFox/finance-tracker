@@ -109,7 +109,7 @@
   // ── Sending ────────────────────────────────────────────────────
   const READ_TOOLS = new Set([
     'search_transactions', 'get_spending_by_category', 'get_spending_by_payment_method', 'get_monthly_trends',
-    'get_recurring_bills_status', 'get_budget_analysis', 'get_categories', 'get_payment_methods', 'generate_tax_report',
+    'get_recurring_bills_status', 'get_budget_analysis', 'get_categories', 'get_payment_methods', 'generate_tax_report', 'check_tax_relief',
   ]);
 
   /** Same rule as the server: a reply that changed data can't be re-run */
@@ -383,6 +383,8 @@
     get_budget_analysis: 'target',
     get_monthly_trends: 'trend',
     generate_tax_report: 'file',
+    check_tax_relief: 'search',
+    propose_tax_claim: 'plus',
     get_recurring_bills_status: 'calendar',
     get_categories: 'tag',
     get_payment_methods: 'card',
@@ -404,7 +406,8 @@
     get_spending_by_payment_method: 'analyzing payment methods',
     get_budget_analysis: 'checking budgets',
     get_monthly_trends: 'fetching monthly trends',
-    generate_tax_report: 'building tax report',
+    generate_tax_report: 'working out tax',
+    check_tax_relief: 'checking tax rules',
     get_recurring_bills_status: 'fetching bills',
     get_categories: 'fetching categories',
     get_payment_methods: 'fetching payment methods',
@@ -429,7 +432,9 @@
       case 'get_spending_by_payment_method': return `analyzed payment methods${result?.period ? ` (${result.period})` : ''}`;
       case 'get_budget_analysis':            return `checked ${Array.isArray(result) ? result.length : 0} budgets`;
       case 'get_monthly_trends':             return 'fetched monthly trends';
-      case 'generate_tax_report':            return 'generated tax report';
+      case 'generate_tax_report':            return 'worked out tax';
+      case 'check_tax_relief':               return 'checked tax rules';
+      case 'propose_tax_claim':              return 'added to Tax page';
       case 'get_recurring_bills_status':     return `fetched ${Array.isArray(result) ? result.length : 0} bills`;
       case 'get_categories':                 return `fetched ${Array.isArray(result) ? result.length : 0} categories`;
       case 'get_payment_methods':            return `fetched ${Array.isArray(result) ? result.length : 0} payment methods`;

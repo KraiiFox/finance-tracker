@@ -1,12 +1,11 @@
 import { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { db } from '../db/index.js';
-import { transactions, categories, paymentMethods, recurringBills, budgets, users, settings } from '../db/schema.js';
+import { transactions, categories, paymentMethods, recurringBills, budgets, settings } from '../db/schema.js';
 import { eq, and, gte, lte, sql, desc, like } from 'drizzle-orm';
 import { periodBounds, safeJsonParse } from '../utils/helpers.js';
 import { getUserCurrency, sumIntoCurrency, convertAmount } from '../services/currency.js';
 import { buildDeepReport } from '../services/deepAnalytics.js';
-import { isDeductibleExpense } from '../services/tax.js';
 
 const analyticsRoutes: FastifyPluginAsync = async (fastify) => {
   // GET /api/analytics/deep?month=YYYY-MM — full analytical report for one month
@@ -603,137 +602,6 @@ const analyticsRoutes: FastifyPluginAsync = async (fastify) => {
     }
 
     return reply.send(Object.values(byDate).sort((a, b) => a.date.localeCompare(b.date)));
-  });
-
-  // GET /api/analytics/tax-report (IRS & LHDN Ready)
-  fastify.get('/tax-report', async (request, reply) => {
-    const query = z.object({
-      year: z.coerce.number().min(2000).max(2100).default(new Date().getFullYear()),
-    }).parse(request.query);
-
-    const start = `${query.year}-01-01`;
-    const end = `${query.year}-12-31`;
-
-    const allTx = db.select({
-      id: transactions.id,
-      date: transactions.date,
-      description: transactions.description,
-      amount: transactions.amount,
-      type: transactions.type,
-      tags: transactions.tags,
-      categoryId: transactions.categoryId,
-      categoryName: categories.name,
-      currency: transactions.currency,
-    })
-      .from(transactions)
-      .leftJoin(categories, eq(transactions.categoryId, categories.id))
-      .where(and(eq(transactions.userId, request.userId), gte(transactions.date, start), lte(transactions.date, end)))
-      .all();
-
-    const userCurrency = await getUserCurrency(request.userId);
-
-    const parsed = allTx.map(t => ({ ...t, tags: safeJsonParse<string[]>(t.tags, []) }));
-
-    const incomeTx = parsed.filter(t => t.type === 'income');
-    const expenseTx = parsed.filter(t => t.type === 'expense');
-
-    const grossIncome = await sumIntoCurrency(incomeTx, userCurrency);
-    const totalExpenses = await sumIntoCurrency(expenseTx, userCurrency);
-
-    // Classify Deductible Items with IRS Schedule C line codes & LHDN Relief codes
-    const deductibleTransactions = expenseTx.filter(isDeductibleExpense).map(t => {
-      const cat = t.categoryName?.toLowerCase() ?? '';
-      const desc = t.description.toLowerCase();
-      let irsCategory = 'Line 27a (Other Expenses)';
-      let lhdnRelief = 'Lifestyle & Equipment Relief';
-
-      if (desc.includes('cpa') || desc.includes('tax') || desc.includes('legal') || cat.includes('services')) {
-        irsCategory = 'Line 17 (Legal & Professional Services)';
-        lhdnRelief = 'Professional Services & Tax Filing Relief';
-      } else if (desc.includes('macbook') || desc.includes('laptop') || desc.includes('computer') || cat.includes('electronics')) {
-        irsCategory = 'Line 13 (Depreciation & Equipment)';
-        lhdnRelief = 'Lifestyle Relief (Computer / Smartphone / Tablet)';
-      } else if (desc.includes('health') || desc.includes('dental') || desc.includes('insurance') || cat.includes('health')) {
-        irsCategory = 'Line 15 (Insurance & Health)';
-        lhdnRelief = 'Medical & Insurance Premium Relief';
-      } else if (desc.includes('aws') || desc.includes('cloud') || desc.includes('software') || cat.includes('subscriptions')) {
-        irsCategory = 'Line 22 (Supplies & Software)';
-        lhdnRelief = 'Business Supplies & Tech Relief';
-      }
-
-      return {
-        ...t,
-        irsCategory,
-        lhdnRelief,
-      };
-    });
-
-    const totalDeductible = await sumIntoCurrency(deductibleTransactions, userCurrency);
-
-    // IRS Schedule C Categorized Breakdown
-    const irsBreakdown: Record<string, number> = {};
-    for (const t of deductibleTransactions) {
-      const conv = await convertAmount(t.amount, t.currency ?? 'USD', userCurrency);
-      irsBreakdown[t.irsCategory] = (irsBreakdown[t.irsCategory] || 0) + conv;
-    }
-
-    // LHDN Form B/BE Categorized Breakdown
-    const lhdnBreakdown: Record<string, number> = {};
-    for (const t of deductibleTransactions) {
-      const conv = await convertAmount(t.amount, t.currency ?? 'USD', userCurrency);
-      lhdnBreakdown[t.lhdnRelief] = (lhdnBreakdown[t.lhdnRelief] || 0) + conv;
-    }
-
-    // LHDN Personal Relief (Standard individual relief)
-    const lhdnPersonalRelief = 9000;
-    const totalLhdnReliefs = lhdnPersonalRelief + totalDeductible;
-
-    // Fetch User Info for Official Print Return
-    const user = db.select({
-      displayName: users.displayName,
-      username: users.username,
-      email: users.email,
-    }).from(users).where(eq(users.id, request.userId)).get();
-
-    const taxpayerName = user?.displayName || user?.username || 'Taxpayer';
-
-    return reply.send({
-      year: query.year,
-      taxpayer: {
-        name: taxpayerName,
-        email: user?.email || '',
-        ssn_tin: null,
-        lhdn_no_cukai: null,
-        businessName: `${taxpayerName} Consulting / Services`,
-        accountingMethod: 'Cash',
-      },
-      grossIncome,
-      totalExpenses,
-      totalDeductible,
-      netTaxableIncome: Math.max(0, grossIncome - totalDeductible),
-      deductibleItemCount: deductibleTransactions.length,
-      irsScheduleC: {
-        formName: 'SCHEDULE C (Form 1040)',
-        formTitle: 'Profit or Loss From Business (Sole Proprietorship)',
-        department: 'Internal Revenue Service — Department of the Treasury',
-        grossReceipts: grossIncome,
-        totalDeductions: totalDeductible,
-        netProfitLoss: grossIncome - totalDeductible,
-        categories: irsBreakdown,
-      },
-      lhdnFormB: {
-        formName: 'BORANG BE / B (YA ' + query.year + ')',
-        formTitle: 'Penyata Pelepasan Cukai & Ringkasan Transaksi e-Filing',
-        department: 'Lembaga Hasil Dalam Negeri Malaysia (HASiL)',
-        aggregateIncome: grossIncome,
-        personalRelief: lhdnPersonalRelief,
-        totalItemizedReliefs: totalDeductible,
-        totalReliefsClaimed: totalLhdnReliefs,
-        chargeableIncome: Math.max(0, grossIncome - totalLhdnReliefs),
-        reliefCategories: lhdnBreakdown,
-      },
-      deductibleTransactions,
-    });
   });
 };
 

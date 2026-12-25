@@ -4,6 +4,7 @@
   import { api } from '$lib/api/client';
   import type { Category, AiImportResponse } from '$lib/api/client';
   import { toasts } from '$lib/stores';
+  import { imageToJpegBase64, toBase64 } from '$lib/files';
 
   interface Props {
     open: boolean;
@@ -21,6 +22,9 @@
   let rows = $state<Row[]>([]);
   let categories = $state<Category[]>([]);
   let saving = $state(false);
+  /** The photo or PDF being read, so it can be kept as proof */
+  let original = $state<{ name: string; data: string } | null>(null);
+  let keepReceipt = $state(true);
   let dragOver = $state(false);
   let fileInput: HTMLInputElement | undefined = $state();
 
@@ -34,6 +38,8 @@
       pasted = '';
       error = '';
       rows = [];
+      original = null;
+      keepReceipt = true;
       api.categories.list().then((c) => (categories = c)).catch(() => {});
     }
   });
@@ -46,38 +52,6 @@
   }
 
   let selectedTotal = $derived(selected.reduce((s, r) => s + (r.type === 'income' ? r.amount : -r.amount), 0));
-
-  function toBase64(buf: ArrayBuffer): string {
-    const bytes = new Uint8Array(buf);
-    let bin = '';
-    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-    return btoa(bin);
-  }
-
-  /** Shrink photos before upload: smaller request, fewer AI tokens, still readable */
-  async function imageToJpegBase64(file: File): Promise<string> {
-    const url = URL.createObjectURL(file);
-    try {
-      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-        const el = new Image();
-        el.onload = () => resolve(el);
-        el.onerror = () => reject(new Error("This image format can't be opened here. Use JPG, PNG or WebP."));
-        el.src = url;
-      });
-      const scale = Math.min(1, 2000 / Math.max(img.naturalWidth, img.naturalHeight));
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.round(img.naturalWidth * scale);
-      canvas.height = Math.round(img.naturalHeight * scale);
-      const ctx = canvas.getContext('2d')!;
-      ctx.fillStyle = '#fff';
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-      const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('Could not process image'))), 'image/jpeg', 0.85));
-      return toBase64(await blob.arrayBuffer());
-    } finally {
-      URL.revokeObjectURL(url);
-    }
-  }
 
   async function read(payload: Parameters<typeof api.imports.ai>[0]) {
     step = 'reading';
@@ -101,6 +75,7 @@
   async function handleFile(file: File | undefined) {
     if (!file) return;
     error = '';
+    original = null;
     fileName = file.name;
     if (file.size > MAX_FILE_MB * 1024 * 1024) {
       error = `That file is over ${MAX_FILE_MB} MB.`;
@@ -109,9 +84,13 @@
     try {
       if (file.type.startsWith('image/')) {
         step = 'reading';
-        await read({ kind: 'image', mime: 'image/jpeg', data: await imageToJpegBase64(file) });
+        const data = await imageToJpegBase64(file);
+        original = { name: file.name, data };
+        await read({ kind: 'image', mime: 'image/jpeg', data });
       } else if (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')) {
-        await read({ kind: 'pdf', data: toBase64(await file.arrayBuffer()), name: file.name });
+        const data = toBase64(await file.arrayBuffer());
+        original = { name: file.name, data };
+        await read({ kind: 'pdf', data, name: file.name });
       } else if (file.type.startsWith('text/') || /\.(txt|csv|tsv|json)$/i.test(file.name)) {
         await read({ kind: 'text', text: await file.text(), name: file.name });
       } else {
@@ -127,6 +106,7 @@
     const text = pasted.trim();
     if (!text) return;
     fileName = 'Pasted text';
+    original = null;
     read({ kind: 'text', text });
   }
 
@@ -168,6 +148,11 @@
         // The user already chose which rows to keep
         options: { skipDuplicates: false },
       });
+      // Statements hold many transactions, so only a single receipt is kept with its expense
+      if (original && keepReceipt && rows.length === 1 && res.ids?.length === 1) {
+        try { await api.receipts.upload({ target: 'transaction', targetId: res.ids[0], ...original }); }
+        catch (err) { toasts.warning('Added, but the receipt was not saved', err instanceof Error ? err.message : undefined); }
+      }
       toasts.success(`Added ${res.imported} transaction${res.imported === 1 ? '' : 's'}`);
       onSuccess?.();
       onclose();
@@ -212,7 +197,7 @@
       </div>
 
       {#if error}<p class="err" role="alert">{error}</p>{/if}
-      <p class="privacy">The file is sent to the AI provider you set up in Settings so it can be read. Nothing is saved until you add it.</p>
+      <p class="privacy">The file is sent to the AI provider you set up in Settings so it can be read. Nothing is saved until you add it. Don't import payslips or tax forms here unless your AI runs on your own computer.</p>
     </div>
 
   {:else if step === 'reading'}
@@ -257,6 +242,9 @@
           </li>
         {/each}
       </ul>
+      {#if original && rows.length === 1}
+        <label class="check-all"><input type="checkbox" bind:checked={keepReceipt} /> Keep the file with this transaction</label>
+      {/if}
     </div>
   {/if}
 

@@ -176,8 +176,35 @@ export const api = {
     sankey: (period?: string) => request<SankeyData>('GET', `/analytics/cashflow-sankey${period ? `?period=${period}` : ''}`),
     daily: (from?: string, to?: string) =>
       request<DailyData[]>('GET', `/analytics/daily${from ? `?from=${from}&to=${to}` : ''}`),
-    taxReport: (year?: number) => request<TaxReport>('GET', `/analytics/tax-report${year ? `?year=${year}` : ''}`),
     deep: (month?: string) => request<DeepReport>('GET', `/analytics/deep${month ? `?month=${month}` : ''}`),
+  },
+
+  // Malaysian income tax (amounts in RM)
+  tax: {
+    years: () => request<{ year: number; status: 'current' | 'proposed' }[]>('GET', '/tax/years'),
+    summary: (year: number) => request<TaxSummary>('GET', `/tax/${year}`),
+    addIncome: (data: TaxIncomeInput) => request<{ id: string }>('POST', '/tax/income', data),
+    updateIncome: (id: string, data: TaxIncomeInput) => request<{ id: string }>('PUT', `/tax/income/${id}`, data),
+    deleteIncome: (id: string) => request<void>('DELETE', `/tax/income/${id}`),
+    addClaim: (data: TaxClaimInput) => request<{ id: string }>('POST', '/tax/claims', data),
+    updateClaim: (id: string, data: Partial<TaxClaimInput>) => request<{ id: string }>('PUT', `/tax/claims/${id}`, data),
+    deleteClaim: (id: string) => request<void>('DELETE', `/tax/claims/${id}`),
+  },
+
+  // Receipt files kept as proof
+  receipts: {
+    forTransaction: (transactionId: string) => request<ReceiptRef[]>('GET', `/receipts?transactionId=${transactionId}`),
+    upload: (data: { target: 'transaction' | 'claim' | 'income'; targetId: string; name: string; data: string }) =>
+      request<ReceiptRef>('POST', '/receipts', data),
+    delete: (id: string) => request<void>('DELETE', `/receipts/${id}`),
+    /** The file needs the login token, so it can't be opened with a plain link */
+    file: async (id: string): Promise<Blob> => {
+      const get = () => fetch(`${API_BASE}/receipts/${id}/file`, { credentials: 'include', headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {} });
+      let res = await get();
+      if (res.status === 401 && (await refreshAccessToken())) res = await get();
+      if (!res.ok) throw new Error((await res.json().catch(() => null))?.error ?? `HTTP ${res.status}`);
+      return res.blob();
+    },
   },
 
   // AI
@@ -656,14 +683,97 @@ export interface DailyData {
   net: number;
 }
 
-export interface TaxReport {
+export type TaxAnswers = Record<string, 'yes' | 'no'>;
+export type TaxClaimStatus = 'qualifies' | 'needs_info' | 'does_not_qualify';
+export interface ReceiptRef { id: string; name: string }
+
+export interface TaxRelief {
+  id: string;
+  name: string;
+  group: string;
+  limit: number;
+  parent?: string;
+  fixed?: boolean;
+  perClaim?: boolean;
+  fromIncome?: 'epf' | 'socso';
+  automatic?: boolean;
+  summary: string;
+  conditions: { id: string; text: string }[];
+  documents: string;
+  check?: string;
+  claimed: number;
+  allowed: number;
+  remaining: number | null;
+}
+
+export interface TaxIncomeInput {
   year: number;
-  grossIncome: number;
-  totalExpenses: number;
-  totalDeductible: number;
-  estimatedTaxableIncome: number;
-  deductibleItemCount: number;
-  currency: string;
+  month?: number | null;
+  employer: string;
+  source: 'payslip' | 'ea_form' | 'other';
+  gross: number;
+  epf: number;
+  socso: number;
+  pcb: number;
+  zakat: number;
+  notes?: string | null;
+}
+export interface TaxIncomeRow extends TaxIncomeInput { id: string; counted: boolean; receipts: ReceiptRef[] }
+
+export interface TaxClaim {
+  id: string;
+  reliefId: string;
+  reliefName: string;
+  transactionId: string | null;
+  description: string;
+  amount: number;
+  date: string | null;
+  answers: TaxAnswers;
+  status: TaxClaimStatus;
+  unanswered: string[];
+  receipts: ReceiptRef[];
+}
+
+export interface TaxClaimInput {
+  year: number;
+  reliefId: string;
+  transactionId?: string | null;
+  description?: string;
+  amount?: number;
+  date?: string | null;
+  answers?: TaxAnswers;
+  dismissed?: boolean;
+}
+
+export interface TaxSuggestion {
+  transactionId: string;
+  date: string;
+  description: string;
+  categoryName: string | null;
+  /** RM, or null when no exchange rate was available */
+  amount: number | null;
+  originalAmount: number;
+  originalCurrency: string;
+  reliefId: string;
+  reliefName: string;
+}
+
+export interface TaxSummary {
+  year: number;
+  status: 'current' | 'proposed';
+  note: string;
+  checkedOn: string;
+  sources: { label: string; url: string }[];
+  calculation: {
+    gross: number; epf: number; socso: number; pcb: number; zakat: number;
+    totalRelief: number; chargeable: number; taxBeforeRebate: number; rebate: number; zakatRebate: number;
+    tax: number; balance: number; savedByClaims: number;
+  };
+  reliefs: TaxRelief[];
+  income: TaxIncomeRow[];
+  claims: TaxClaim[];
+  suggestions: TaxSuggestion[];
+  dismissed: { id: string; transactionId: string | null; description: string; date: string | null }[];
 }
 
 export interface AiChatResponse {
@@ -807,6 +917,7 @@ export interface ImportOptions {
 }
 
 export interface ImportCommitResponse {
+  ids?: string[];
   imported: number;
   skipped: number;
   invalid: number;

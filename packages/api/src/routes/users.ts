@@ -5,6 +5,7 @@ import { db } from '../db/index.js';
 import { users, settings, refreshTokens } from '../db/schema.js';
 import { eq } from 'drizzle-orm';
 import { generateId, now } from '../utils/helpers.js';
+import { deleteAllReceiptFiles } from '../services/receipts.js';
 import { getSystemSetting, setSystemSetting } from '../services/systemSettings.js';
 
 const CreateUserSchema = z.object({
@@ -168,6 +169,7 @@ const userRoutes: FastifyPluginAsync = async (fastify) => {
 
     db.delete(refreshTokens).where(eq(refreshTokens.userId, id)).run();
     db.delete(users).where(eq(users.id, id)).run(); // FK ON DELETE CASCADE handles the rest
+    deleteAllReceiptFiles(id);
 
     return reply.send({ success: true });
   });

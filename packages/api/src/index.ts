@@ -31,6 +31,8 @@ import importRoutes from './routes/import.js';
 import aiRoutes from './routes/ai.js';
 import ruleRoutes from './routes/rules.js';
 import paymentMethodRoutes from './routes/paymentMethods.js';
+import taxRoutes from './routes/tax.js';
+import receiptRoutes from './routes/receipts.js';
 
 const PORT = parseInt(process.env.PORT ?? '3001', 10);
 const HOST = process.env.HOST ?? '0.0.0.0';
@@ -170,6 +172,8 @@ async function buildApp() {
   await fastify.register(ruleRoutes, { prefix: '/api/rules' });
   await fastify.register(paymentMethodRoutes, { prefix: '/api/payment-methods' });
   await fastify.register(importRoutes, { prefix: '/api/import' });
+  await fastify.register(taxRoutes, { prefix: '/api/tax' });
+  await fastify.register(receiptRoutes, { prefix: '/api/receipts' });
 
   // Health check (public)
   fastify.get('/api/health', { config: { public: true } }, async () => ({

@@ -21,7 +21,7 @@
     { href: '/map', label: 'Map', desc: 'Where you spend, place by place' },
     { href: '/categories', label: 'Categories', desc: 'Organise income and spending' },
     { href: '/automations', label: 'Automations', desc: 'Rules that categorise for you' },
-    { href: '/tax', label: 'Tax Center', desc: 'Deductions and annual reports' },
+    { href: '/tax', label: 'Tax Center', desc: 'Malaysian tax, reliefs and receipts' },
     { href: '/ai', label: 'AI Assistant', desc: 'Ask questions about your money' },
     ...($auth.user?.role === 'admin' ? [{ href: '/requests', label: 'Requests', desc: 'API request monitor' }] : []),
   ]);

@@ -1,551 +1,379 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { api } from '$lib/api/client';
-  import { toasts, formatCurrency } from '$lib/stores';
-  import StatCard from '$lib/components/ui/StatCard.svelte';
+  import { page } from '$app/stores';
+  import { goto } from '$app/navigation';
+  import { api, type TaxClaim, type TaxIncomeRow, type TaxSuggestion, type TaxSummary } from '$lib/api/client';
+  import { toasts } from '$lib/stores';
+  import { MONTHS, rm, STATUS_BADGE, STATUS_LABEL } from '$lib/tax';
   import LoadingSpinner from '$lib/components/ui/LoadingSpinner.svelte';
+  import ConfirmModal from '$lib/components/ui/ConfirmModal.svelte';
+  import ReceiptList from '$lib/components/ui/ReceiptList.svelte';
+  import TaxIncomeModal from '$lib/components/ui/TaxIncomeModal.svelte';
+  import TaxClaimModal, { type ClaimTarget } from '$lib/components/ui/TaxClaimModal.svelte';
 
-  interface DeductibleTx {
-    id: string;
-    date: string;
-    description: string;
-    amount: number;
-    currency?: string;
-    categoryName?: string;
-    tags: string[];
-    irsCategory: string;
-    lhdnRelief: string;
-  }
-
-  interface TaxReportResponse {
-    year: number;
-    taxpayer: {
-      name: string;
-      email: string;
-      ssn_tin: string;
-      lhdn_no_cukai: string;
-      businessName: string;
-      accountingMethod: string;
-    };
-    grossIncome: number;
-    totalExpenses: number;
-    totalDeductible: number;
-    netTaxableIncome: number;
-    deductibleItemCount: number;
-    irsScheduleC: {
-      formName: string;
-      formTitle: string;
-      department: string;
-      grossReceipts: number;
-      totalDeductions: number;
-      netProfitLoss: number;
-      categories: Record<string, number>;
-    };
-    lhdnFormB: {
-      formName: string;
-      formTitle: string;
-      department: string;
-      aggregateIncome: number;
-      personalRelief: number;
-      totalItemizedReliefs: number;
-      totalReliefsClaimed: number;
-      chargeableIncome: number;
-      reliefCategories: Record<string, number>;
-    };
-    deductibleTransactions: DeductibleTx[];
-  }
-
-  let selectedYear = $state(2026);
-  let taxStandard = $state<'irs' | 'lhdn'>('irs');
+  let years = $state<{ year: number; status: string }[]>([]);
+  let year = $state(new Date().getFullYear());
+  let data = $state<TaxSummary | null>(null);
   let loading = $state(true);
-  let report = $state<TaxReportResponse | null>(null);
+  let error = $state('');
 
-  async function loadReport() {
-    loading = true;
+  let incomeOpen = $state(false);
+  let incomeRow = $state<TaxIncomeRow | null>(null);
+  let deletingIncome = $state<TaxIncomeRow | null>(null);
+  let claimOpen = $state(false);
+  let claimTarget = $state<ClaimTarget>({});
+  let showAll = $state(false);
+
+  async function load() {
+    const asked = year;
     try {
-      report = await api.get<TaxReportResponse>(`/analytics/tax-report?year=${selectedYear}`);
-    } catch (err: unknown) {
-      toasts.error('Failed to load tax report', err instanceof Error ? err.message : '');
+      const res = await api.tax.summary(asked);
+      if (asked !== year) return; // the year was changed while this loaded
+      data = res;
+      error = '';
+    } catch (err) {
+      if (asked === year) error = err instanceof Error ? err.message : 'Could not load';
     } finally {
-      loading = false;
+      if (asked === year) loading = false;
     }
   }
 
-  onMount(loadReport);
+  onMount(async () => {
+    try {
+      years = await api.tax.years();
+      if (!years.some((y) => y.year === year)) year = Math.max(...years.map((y) => y.year));
+    } catch { /* load() reports the problem */ }
+    const txId = $page.url.searchParams.get('tx');
+    if (txId) await claimTransaction(txId);
+    else await load();
+  });
 
-  function printTaxReport() {
-    window.print();
+  /** Opened from a transaction: go to its year and start (or reopen) its claim */
+  async function claimTransaction(id: string) {
+    goto('/tax', { replaceState: true, keepFocus: true, noScroll: true });
+    try {
+      const tx = await api.transactions.get(id);
+      const txYear = Number(tx.date.slice(0, 4));
+      const known = years.some((y) => y.year === txYear);
+      if (known) year = txYear;
+      await load();
+      if (!known) { toasts.warning(`There are no tax rules for ${txYear} here`, 'You can claim expenses from 2025 onwards.'); return; }
+      const claim = data?.claims.find((c) => c.transactionId === id);
+      const suggestion = data?.suggestions.find((s) => s.transactionId === id);
+      const hidden = data?.dismissed.find((d) => d.transactionId === id);
+      if (hidden) { await api.tax.deleteClaim(hidden.id); await load(); }
+      openClaim(claim ? { claim } : { suggestion: suggestion ?? {
+        transactionId: id, date: tx.date, description: tx.description, categoryName: tx.categoryName ?? null,
+        amount: tx.currency === 'MYR' ? tx.amount : null, originalAmount: tx.amount, originalCurrency: tx.currency,
+        reliefId: '', reliefName: '',
+      } });
+    } catch (err) {
+      toasts.error('Could not open that expense', err instanceof Error ? err.message : undefined);
+      await load();
+    }
+  }
+
+  function changeYear() { loading = true; data = null; load(); }
+
+  let k = $derived(data?.calculation);
+  let undecided = $derived(data?.claims.filter((c) => c.status === 'needs_info') ?? []);
+  let topReliefs = $derived(data?.reliefs.filter((r) => !r.parent) ?? []);
+  /** Start with what's in use, plus the everyday ones most people can claim */
+  const COMMON = new Set(['lifestyle', 'sports', 'tourism', 'medical', 'education', 'medical_insurance']);
+  let shownReliefs = $derived(topReliefs.filter((r) => showAll || r.allowed > 0 || COMMON.has(r.id)));
+  let missingProof = $derived(data?.claims.filter((c) => c.status === 'qualifies' && c.receipts.length === 0).length ?? 0);
+
+  const subReliefs = (id: string) => data?.reliefs.filter((r) => r.parent === id) ?? [];
+  const day = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+  const incomeLabel = (r: TaxIncomeRow) => (r.source === 'payslip' ? `${MONTHS[(r.month ?? 1) - 1]} payslip` : r.source === 'ea_form' ? 'EA form' : 'Other');
+
+  function openIncome(row: TaxIncomeRow | null) { incomeRow = row; incomeOpen = true; }
+  function openClaim(target: ClaimTarget) { claimTarget = target; claimOpen = true; }
+
+  async function run(action: () => Promise<unknown>, failed: string) {
+    try { await action(); await load(); }
+    catch (err) { toasts.error(failed, err instanceof Error ? err.message : undefined); }
+  }
+  const dismiss = (s: TaxSuggestion) =>
+    run(() => api.tax.addClaim({ year, reliefId: s.reliefId, transactionId: s.transactionId, dismissed: true }), 'Could not update');
+  const restore = (id: string) => run(() => api.tax.deleteClaim(id), 'Could not restore');
+  async function removeIncome() {
+    const row = deletingIncome;
+    deletingIncome = null;
+    if (row) await run(() => api.tax.deleteIncome(row.id), 'Could not delete');
   }
 </script>
 
+{#snippet claimRow(c: TaxClaim)}
+  <li>
+    <button class="line" onclick={() => openClaim({ claim: c })}>
+      <span class="grow">
+        <span class="t">{c.description}</span>
+        <span class="s">{c.reliefName}{c.date ? ` · ${day(c.date)}` : ''}{c.receipts.length ? ` · ${c.receipts.length} file${c.receipts.length === 1 ? '' : 's'}` : c.status === 'qualifies' ? ' · no proof attached' : ''}</span>
+      </span>
+      <span class="badge {STATUS_BADGE[c.status]}">{STATUS_LABEL[c.status]}</span>
+      <span class="amt">{rm(c.amount)}</span>
+    </button>
+  </li>
+{/snippet}
 
-
-<div class="page print-page">
-  <!-- Interactive Web Header (Hidden during printing) -->
-  <div class="page-header no-print">
+<div class="page">
+  <header class="page-header">
     <div class="page-title">
-      <h1>Tax Center & Return Generator</h1>
-      <p>Official submission-ready tax deduction statement for IRS (US 1040 Schedule C) and LHDN Malaysia e-Filing.</p>
+      <h1>Tax {year}</h1>
+      <p>Malaysian income tax for employees (Form BE). An estimate to prepare from, not a tax return.</p>
     </div>
-    <div class="page-actions" style="display:flex;gap:12px;align-items:center;">
-      <select class="input" style="width:190px;" bind:value={taxStandard}>
-        <option value="irs">IRS (US 1040 Schedule C)</option>
-        <option value="lhdn">LHDN (Malaysia e-Filing)</option>
-      </select>
-      <select class="input" style="width:130px;" bind:value={selectedYear} onchange={loadReport}>
-        <option value={2026}>Tax Year 2026</option>
-        <option value={2025}>Tax Year 2025</option>
-        <option value={2024}>Tax Year 2024</option>
-      </select>
-      <button type="button" class="btn btn-primary" onclick={printTaxReport}>
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 6 2 18 2 18 9" /><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" /><rect x="6" y="14" width="12" height="8" /></svg>
-        Print Official Tax Return
-      </button>
+    <div class="page-actions">
+      {#if years.length}
+        <select class="form-input year" aria-label="Year of Assessment" bind:value={year} onchange={changeYear}>
+          {#each years as y}<option value={y.year}>YA {y.year}{y.status === 'proposed' ? ' (proposed)' : ''}</option>{/each}
+        </select>
+      {/if}
+      <button class="btn btn-secondary" onclick={() => window.print()} disabled={!data}>Print worksheet</button>
     </div>
-  </div>
+  </header>
 
   {#if loading}
-    <div style="display:flex;justify-content:center;padding:64px;" class="no-print">
-      <LoadingSpinner size={32} />
-    </div>
-  {:else if report}
-    <!-- Summary Stat Cards (Web Dashboard View Only) -->
-    <div class="kpi-strip stagger no-print" style="margin-bottom:24px;">
-      <StatCard
-        label="Gross Annual Receipts"
-        value={formatCurrency(report.grossIncome)}
-        accent="var(--color-income)"
-      />
-      <StatCard
-        label={taxStandard === 'irs' ? 'Schedule C Total Expenses' : 'LHDN Total Reliefs Claimed'}
-        value={formatCurrency(taxStandard === 'irs' ? report.totalDeductible : report.lhdnFormB.totalReliefsClaimed)}
-        accent="var(--color-accent)"
-      />
-      <StatCard
-        label={taxStandard === 'irs' ? 'Net Profit / Taxable Income' : 'Pendapatan Bercukai (Chargeable)'}
-        value={formatCurrency(taxStandard === 'irs' ? report.netTaxableIncome : report.lhdnFormB.chargeableIncome)}
-        accent="var(--color-warning)"
-      />
-      <StatCard
-        label="Deductible Line Items"
-        value={String(report.deductibleItemCount)}
-        accent="var(--color-text-primary)"
-      />
-    </div>
+    <div class="center"><LoadingSpinner size={28} /></div>
+  {:else if error || !data || !k}
+    <div class="empty-state"><p>{error || 'Could not load your tax summary.'}</p><button class="btn btn-secondary" onclick={changeYear}>Try again</button></div>
+  {:else}
+    <div class="no-print stack">
+      {#if data.status === 'proposed'}<p class="notice">{data.note}</p>{/if}
 
-    <!-- ============================================================== -->
-    <!-- OFFICIAL PRINT DOCUMENT — SUBMISSION READY (IRS & LHDN) -->
-    <!-- ============================================================== -->
-    <div class="official-tax-document">
-      {#if taxStandard === 'irs'}
-        <!-- IRS SCHEDULE C OFFICIAL FORM BOX -->
-        <div class="irs-form-header">
-          <div class="irs-header-left">
-            <div class="form-num font-bold">SCHEDULE C</div>
-            <div class="form-sub">(Form 1040)</div>
-            <div class="dept-text text-xs">Department of the Treasury<br />Internal Revenue Service (99)</div>
-          </div>
-          <div class="irs-header-center">
-            <h2 class="font-bold text-lg">Profit or Loss From Business</h2>
-            <div class="text-xs font-serif">(Sole Proprietorship)</div>
-            <div class="text-xs text-muted" style="margin-top:4px;">Attach to Form 1040, 1040-SR, 1040-NR, or 1041.</div>
-          </div>
-          <div class="irs-header-right">
-            <div class="omb-no">OMB No. 1545-0074</div>
-            <div class="tax-year-banner font-bold text-xl">{selectedYear}</div>
-            <div class="text-xs">Attachment Sequence No. 09</div>
-          </div>
-        </div>
-
-        <!-- Taxpayer Identification Header Box -->
-        <div class="official-grid-box">
-          <div class="box-cell cell-span-2">
-            <span class="cell-label">Name of proprietor</span>
-            <span class="cell-value font-bold">{report.taxpayer.name}</span>
-          </div>
-          <div class="box-cell">
-            <span class="cell-label">Social Security Number (SSN) / EIN</span>
-            <span class="cell-value font-mono">{report.taxpayer.ssn_tin}</span>
-          </div>
-          <div class="box-cell cell-span-2">
-            <span class="cell-label">A Principal business or profession</span>
-            <span class="cell-value">{report.taxpayer.businessName}</span>
-          </div>
-          <div class="box-cell">
-            <span class="cell-label">C Business name</span>
-            <span class="cell-value">{report.taxpayer.businessName}</span>
-          </div>
-          <div class="box-cell">
-            <span class="cell-label">F Accounting method</span>
-            <span class="cell-value">☒ (1) Cash  ☐ (2) Accrual</span>
-          </div>
-        </div>
-
-        <!-- Part I: Income -->
-        <div class="part-banner font-bold">Part I — Income</div>
-        <div class="form-table">
-          <div class="table-row">
-            <div class="line-num font-bold">1</div>
-            <div class="line-desc">Gross receipts or sales. Caution: See instructions if this is a statutory employee...</div>
-            <div class="line-amount font-bold">{formatCurrency(report.irsScheduleC.grossReceipts)}</div>
-          </div>
-          <div class="table-row">
-            <div class="line-num font-bold">3</div>
-            <div class="line-desc">Subtract line 2 from line 1 (Gross profit)</div>
-            <div class="line-amount font-bold">{formatCurrency(report.irsScheduleC.grossReceipts)}</div>
-          </div>
-          <div class="table-row total-row">
-            <div class="line-num font-bold">7</div>
-            <div class="line-desc font-bold">Gross income. Add lines 3 and 6</div>
-            <div class="line-amount font-bold text-income">{formatCurrency(report.irsScheduleC.grossReceipts)}</div>
-          </div>
-        </div>
-
-        <!-- Part II: Expenses -->
-        <div class="part-banner font-bold">Part II — Expenses. Enter expenses for business use of your home only on line 30.</div>
-        <div class="form-table">
-          {#each Object.entries(report.irsScheduleC.categories) as [lineItem, amount]}
-            <div class="table-row">
-              <div class="line-num">✓</div>
-              <div class="line-desc font-medium">{lineItem}</div>
-              <div class="line-amount">{formatCurrency(amount)}</div>
-            </div>
-          {/each}
-
-          <div class="table-row total-row">
-            <div class="line-num font-bold">28</div>
-            <div class="line-desc font-bold">Total expenses for business use. Add lines 8 through 27b</div>
-            <div class="line-amount font-bold text-expense">{formatCurrency(report.irsScheduleC.totalDeductions)}</div>
-          </div>
-          <div class="table-row total-row highlights">
-            <div class="line-num font-bold">31</div>
-            <div class="line-desc font-bold">Net profit or (loss). Subtract line 28 from line 7 (Form 1040 Schedule 1 Line 3)</div>
-            <div class="line-amount font-bold text-lg text-income">{formatCurrency(report.irsScheduleC.netProfitLoss)}</div>
-          </div>
-        </div>
-
-      {:else}
-
-        <!-- LHDN MALAYSIA BORANG BE / B OFFICIAL FORM BOX -->
-        <div class="lhdn-form-header">
-          <div class="lhdn-logo">
-            <div class="lhdn-badge font-bold">HASiL</div>
-            <div class="text-xs font-semibold">LHDNM</div>
-          </div>
-          <div class="lhdn-header-center">
-            <h2 class="font-bold text-lg">LEMBAGA HASIL DALAM NEGERI MALAYSIA</h2>
-            <div class="font-semibold text-sm">PENYATA RASMI PELEPASAN CUKAI PENDAPATAN INDIVIDU</div>
-            <div class="text-xs">Tahun Taksiran (Assessment Year): <span class="font-bold">{selectedYear}</span> | Borang BE / B</div>
-          </div>
-        </div>
-
-        <!-- LHDN Taxpayer Information Box -->
-        <div class="official-grid-box">
-          <div class="box-cell cell-span-2">
-            <span class="cell-label">Nama Pembayar Cukai (Taxpayer Name)</span>
-            <span class="cell-value font-bold">{report.taxpayer.name}</span>
-          </div>
-          <div class="box-cell">
-            <span class="cell-label">No. Cukai Pendapatan (TIN / SG No.)</span>
-            <span class="cell-value font-mono">{report.taxpayer.lhdn_no_cukai}</span>
-          </div>
-          <div class="box-cell cell-span-2">
-            <span class="cell-label">E-mel & Maklumat Perhubungan</span>
-            <span class="cell-value">{report.taxpayer.email}</span>
-          </div>
-          <div class="box-cell">
-            <span class="cell-label">Status Fail Cukai</span>
-            <span class="cell-value">Individu / Perniagaan (e-Filing Ready)</span>
-          </div>
-        </div>
-
-        <!-- Bahagian A: Pendapatan Agregat -->
-        <div class="part-banner font-bold">Bahagian A — Pendapatan Agregat & Pendapatan Larasan</div>
-        <div class="form-table">
-          <div class="table-row">
-            <div class="line-num font-bold">A1</div>
-            <div class="line-desc">Jumlah Pendapatan KDN (Penggajian / Perniagaan / Perkhidmatan)</div>
-            <div class="line-amount font-bold">{formatCurrency(report.lhdnFormB.aggregateIncome)}</div>
-          </div>
-          <div class="table-row total-row">
-            <div class="line-num font-bold">A7</div>
-            <div class="line-desc font-bold">PENDAPATAN AGREGAT (Aggregate Gross Income)</div>
-            <div class="line-amount font-bold text-income">{formatCurrency(report.lhdnFormB.aggregateIncome)}</div>
-          </div>
-        </div>
-
-        <!-- Bahagian B: Pelepasan Cukai Terperinci -->
-        <div class="part-banner font-bold">Bahagian B — Pelepasan Cukai Individu (Tax Relief Claims)</div>
-        <div class="form-table">
-          <div class="table-row">
-            <div class="line-num font-bold">F1</div>
-            <div class="line-desc font-medium">Individu dan saudara tanggungan (Basic Personal Relief)</div>
-            <div class="line-amount">{formatCurrency(report.lhdnFormB.personalRelief)}</div>
-          </div>
-          {#each Object.entries(report.lhdnFormB.reliefCategories) as [reliefName, amount]}
-            <div class="table-row">
-              <div class="line-num">✓</div>
-              <div class="line-desc font-medium">{reliefName}</div>
-              <div class="line-amount">{formatCurrency(amount)}</div>
-            </div>
-          {/each}
-          <div class="table-row total-row">
-            <div class="line-num font-bold">F19</div>
-            <div class="line-desc font-bold">JUMLAH PELEPASAN CUKAI (Total Tax Reliefs Claimed)</div>
-            <div class="line-amount font-bold text-expense">{formatCurrency(report.lhdnFormB.totalReliefsClaimed)}</div>
-          </div>
-          <div class="table-row total-row highlights">
-            <div class="line-num font-bold">B16</div>
-            <div class="line-desc font-bold">PENDAPATAN BERBUKTI / BERCUKAI (Net Chargeable Income)</div>
-            <div class="line-amount font-bold text-lg text-income">{formatCurrency(report.lhdnFormB.chargeableIncome)}</div>
-          </div>
-        </div>
-      {/if}
-
-      <!-- Itemized Ledger Audit Trail Table (Official Return Appendix) -->
-      <div class="part-banner font-bold" style="margin-top:24px;">
-        {taxStandard === 'irs' ? 'Schedule C Itemized Receipt & Deduction Ledger (Audit Trail)' : 'Lampiran Transaksi Pelepasan Cukai (Audited Expenses Log)'}
-      </div>
-      <div class="table-wrapper" style="border:1px solid #000;border-radius:0;">
-        <table class="official-ledger-table">
-          <thead>
-            <tr>
-              <th style="width:100px;">Date</th>
-              <th>Description / Merchant</th>
-              <th>Category</th>
-              <th>{taxStandard === 'irs' ? 'IRS Form Line' : 'LHDN Relief Category'}</th>
-              <th style="text-align:right;width:120px;">Amount</th>
-            </tr>
-          </thead>
-          <tbody>
-            {#each report.deductibleTransactions as tx}
-              <tr>
-                <td style="white-space:nowrap;font-family:monospace;">{tx.date}</td>
-                <td class="font-medium">{tx.description}</td>
-                <td>{tx.categoryName ?? 'General'}</td>
-                <td style="font-weight:500;">{taxStandard === 'irs' ? tx.irsCategory : tx.lhdnRelief}</td>
-                <td style="text-align:right;font-weight:600;">{formatCurrency(tx.amount, tx.currency)}</td>
-              </tr>
-            {/each}
-          </tbody>
-        </table>
-      </div>
-
-      <!-- Legal Affirmation & Official Signature Block -->
-      <div class="official-signature-block">
-        <div class="declaration-text">
-          {#if taxStandard === 'irs'}
-            <strong>TAX DECLARATION & LEGAL AFFIRMATION:</strong> Under penalties of perjury, I declare that I have examined this return and accompanying schedules and statements, and to the best of my knowledge and belief, they are true, correct, and complete. Declaration of preparer (other than taxpayer) is based on all information of which preparer has any knowledge.
+      <section class="hero-card top">
+        <div>
+          {#if data.income.length === 0}
+            <div class="section-title">Estimated tax</div>
+            <div class="figure">Add your income to start</div>
+            <p class="sub">Enter a payslip or EA form and this page works out whether you owe anything.</p>
+            <button class="btn btn-accent" onclick={() => openIncome(null)}>Add income</button>
           {:else}
-            <strong>AKUAN PEMBAYAR CUKAI (AKTA CUKAI PENDAPATAN 1967):</strong> Saya dengan ini mengikrarkan bahawa maklumat yang diberikan dalam penyata ini adalah betul, benar dan lengkap mengikut Akta Cukai Pendapatan 1967. Semua resit dan dokumen sokongan disimpan selama 7 tahun untuk semakan audit HASiL.
+            <div class="section-title">{k.balance < 0 ? 'Estimated refund' : 'Estimated tax still to pay'}</div>
+            <div class="figure">{rm(Math.abs(k.balance))}</div>
+            <p class="sub">
+              {#if k.tax === 0}No tax is due on the income you’ve added.{:else}Your tax for the year is {rm(k.tax)}.{/if}
+              {#if k.pcb > 0}{rm(k.pcb)} was already taken from your pay as PCB.{/if}
+              {#if k.savedByClaims > 0}Your claims save you {rm(k.savedByClaims)}.{/if}
+            </p>
           {/if}
         </div>
+        {#if data.income.length}
+          <dl class="sums">
+            <div><dt>Income</dt><dd>{rm(k.gross)}</dd></div>
+            <div><dt>Reliefs</dt><dd>−{rm(k.totalRelief)}</dd></div>
+            <div><dt>Taxed on</dt><dd>{rm(k.chargeable)}</dd></div>
+          </dl>
+        {/if}
+      </section>
 
-        <div class="signature-lines-grid">
-          <div class="sig-box">
-            <div class="sig-line"></div>
-            <div class="sig-label">Taxpayer Signature (Tandatangan Pembayar Cukai)</div>
-          </div>
-          <div class="sig-box">
-            <div class="sig-line"></div>
-            <div class="sig-label">Date (Tarikh)</div>
-          </div>
-          <div class="sig-box">
-            <div class="sig-line"></div>
-            <div class="sig-label">Paid Preparer / CPA Signature & PTIN</div>
-          </div>
+      {#if data.suggestions.length || undecided.length}
+        <section class="panel">
+          <h2>To check</h2>
+          <p class="hint">Purchases that might reduce your tax. Everyday spending is left out.</p>
+          <ul class="list">
+            {#each data.suggestions as s (s.transactionId)}
+              <li class="line static">
+                <span class="grow">
+                  <span class="t">{s.description}</span>
+                  <span class="s">Maybe {s.reliefName} · {day(s.date)}</span>
+                </span>
+                <span class="amt">{s.amount === null ? `${s.originalCurrency} ${s.originalAmount.toFixed(2)}` : rm(s.amount)}</span>
+                <span class="acts">
+                  <button class="btn btn-primary btn-sm" onclick={() => openClaim({ suggestion: s })}>Check</button>
+                  <button class="btn btn-ghost btn-sm" onclick={() => dismiss(s)}>Not for tax</button>
+                </span>
+              </li>
+            {/each}
+            {#each undecided as c (c.id)}{@render claimRow(c)}{/each}
+          </ul>
+        </section>
+      {/if}
+
+      <section class="panel">
+        <div class="head">
+          <div><h2>Reliefs</h2><p class="hint">How much of each yearly limit you’ve used.</p></div>
+          <button class="btn btn-secondary btn-sm" onclick={() => openClaim({})}>Add a claim</button>
         </div>
-      </div>
+        <ul class="reliefs">
+          {#each shownReliefs as r (r.id)}
+            <li>
+              <div class="r-top">
+                <span class="t">{r.name}</span>
+                <span class="amt">{rm(r.allowed, 0)}<small>{r.perClaim ? ' (per child)' : ` of ${rm(r.limit, 0)}`}</small></span>
+              </div>
+              {#if !r.perClaim}<div class="track"><span style="width:{Math.min(100, (r.allowed / r.limit) * 100)}%"></span></div>{/if}
+              <p class="s">
+                {r.summary}
+                {#if r.claimed > r.allowed}{rm(r.claimed)} claimed, but only {rm(r.allowed, 0)} counts.{/if}
+              </p>
+              {#each subReliefs(r.id).filter((x) => x.allowed > 0) as x}
+                <p class="s inner">{x.name}: {rm(x.allowed, 0)} of {rm(x.limit, 0)}</p>
+              {/each}
+              {#if r.check}<p class="s warn">{r.check}</p>{/if}
+            </li>
+          {/each}
+        </ul>
+        <button class="btn btn-ghost btn-sm" onclick={() => (showAll = !showAll)}>{showAll ? 'Show fewer' : `Show all ${topReliefs.length} reliefs`}</button>
+      </section>
+
+      <section class="panel">
+        <div class="head">
+          <div><h2>Income</h2><p class="hint">From payslips during the year, or the EA form your employer gives you after it ends.</p></div>
+          <button class="btn btn-secondary btn-sm" onclick={() => openIncome(null)}>Add income</button>
+        </div>
+        {#if data.income.length === 0}
+          <p class="hint">Nothing added yet.</p>
+        {:else}
+          <ul class="list">
+            {#each data.income as r (r.id)}
+              <li class="line static" class:off={!r.counted}>
+                <span class="grow">
+                  <span class="t">{r.employer}</span>
+                  <span class="s">{incomeLabel(r)}{r.epf ? ` · EPF ${rm(r.epf)}` : ''}{r.pcb ? ` · PCB ${rm(r.pcb)}` : ''}{r.counted ? '' : ' · covered by the EA form'}</span>
+                  <ReceiptList receipts={r.receipts} target="income" targetId={r.id} addLabel="Attach file" onchange={load} />
+                </span>
+                <span class="amt">{rm(r.gross)}</span>
+                <span class="acts">
+                  <button class="btn btn-ghost btn-sm" onclick={() => openIncome(r)}>Edit</button>
+                  <button class="btn btn-ghost btn-sm" onclick={() => (deletingIncome = r)}>Delete</button>
+                </span>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+      </section>
+
+      {#if data.claims.some((c) => c.status !== 'needs_info')}
+        <section class="panel">
+          <h2>Checked claims</h2>
+          {#if missingProof}<p class="hint">{missingProof} {missingProof === 1 ? 'claim has' : 'claims have'} no proof attached. Keep proof for 7 years.</p>{/if}
+          <ul class="list">{#each data.claims.filter((c) => c.status !== 'needs_info') as c (c.id)}{@render claimRow(c)}{/each}</ul>
+        </section>
+      {/if}
+
+      {#if data.dismissed.length}
+        <details class="panel">
+          <summary>Marked “not for tax” ({data.dismissed.length})</summary>
+          <ul class="list">
+            {#each data.dismissed as d (d.id)}
+              <li class="line static"><span class="grow"><span class="t">{d.description}</span></span><button class="btn btn-ghost btn-sm" onclick={() => restore(d.id)}>Undo</button></li>
+            {/each}
+          </ul>
+        </details>
+      {/if}
+
+      <p class="foot">
+        {#if data.status !== 'proposed'}{data.note}{/if} Assumes you are a Malaysian tax resident.
+        Sources: {#each data.sources as s, i}{i ? ', ' : ''}<a href={s.url} target="_blank" rel="noopener noreferrer">{s.label}</a>{/each}.
+      </p>
     </div>
+
+    <!-- Printed instead of the page above -->
+    <div class="sheet">
+      <h1>Tax worksheet, YA {data.year}</h1>
+      <p>Prepared from my own records to help fill in Form BE. This is an estimate, not an official form or a submitted return.</p>
+      <h2>Income</h2>
+      <table><thead><tr><th>Employer</th><th>Source</th><th>Pay</th><th>EPF</th><th>SOCSO/EIS</th><th>PCB</th></tr></thead>
+        <tbody>{#each data.income.filter((r) => r.counted) as r}<tr><td>{r.employer}</td><td>{incomeLabel(r)}</td><td>{rm(r.gross)}</td><td>{rm(r.epf)}</td><td>{rm(r.socso)}</td><td>{rm(r.pcb)}</td></tr>{/each}</tbody>
+      </table>
+      <h2>Reliefs</h2>
+      <table><tbody>
+        {#each topReliefs.filter((r) => r.allowed > 0) as r}
+          <tr><td>{r.name}</td><td>{rm(r.allowed)}</td></tr>
+          {#each subReliefs(r.id).filter((x) => x.allowed > 0) as x}<tr><td>&nbsp;&nbsp;of which {x.name}</td><td>({rm(x.allowed)})</td></tr>{/each}
+        {/each}
+        <tr class="tot"><td>Total reliefs</td><td>{rm(k.totalRelief)}</td></tr>
+      </tbody></table>
+      <h2>Calculation</h2>
+      <table><tbody>
+        <tr><td>Total income</td><td>{rm(k.gross)}</td></tr>
+        <tr><td>Chargeable income</td><td>{rm(k.chargeable)}</td></tr>
+        <tr><td>Tax before rebates</td><td>{rm(k.taxBeforeRebate)}</td></tr>
+        <tr><td>Rebate</td><td>−{rm(k.rebate)}</td></tr>
+        {#if k.zakatRebate}<tr><td>Zakat</td><td>−{rm(k.zakatRebate)}</td></tr>{/if}
+        <tr><td>Tax for the year</td><td>{rm(k.tax)}</td></tr>
+        <tr><td>PCB already paid</td><td>−{rm(k.pcb)}</td></tr>
+        <tr class="tot"><td>{k.balance < 0 ? 'Refund' : 'Still to pay'}</td><td>{rm(Math.abs(k.balance))}</td></tr>
+      </tbody></table>
+      {#if data.claims.some((c) => c.status === 'qualifies')}
+        <h2>Claims counted</h2>
+        <table><thead><tr><th>Date</th><th>Item</th><th>Relief</th><th>Proof</th><th>Amount</th></tr></thead>
+          <tbody>{#each data.claims.filter((c) => c.status === 'qualifies') as c}<tr><td>{c.date ?? ''}</td><td>{c.description}</td><td>{c.reliefName}</td><td>{c.receipts.length ? 'Yes' : 'Missing'}</td><td>{rm(c.amount)}</td></tr>{/each}</tbody>
+        </table>
+      {/if}
+      <p>{data.note} Rules checked {data.checkedOn}.</p>
+    </div>
+
+    <TaxIncomeModal open={incomeOpen} {year} row={incomeRow} lastEmployer={data.income.at(-1)?.employer} onclose={() => (incomeOpen = false)} onsaved={load} />
+    <TaxClaimModal open={claimOpen} {year} reliefs={data.reliefs} target={claimTarget} onclose={() => (claimOpen = false)} onsaved={load} />
+    <ConfirmModal open={!!deletingIncome} title="Delete this income?" message="Any files attached to it are deleted too." confirmText="Delete" onconfirm={removeIncome} oncancel={() => (deletingIncome = null)} />
   {/if}
 </div>
 
 <style>
-  /* Official Printed Return Styling */
-  .official-tax-document {
-    background: #ffffff;
-    color: #000000;
-    border: 1px solid var(--color-border);
-    border-radius: var(--radius-lg);
-    padding: 32px;
-    margin-top: 16px;
-    box-shadow: var(--shadow);
-  }
+  .center { display: flex; justify-content: center; padding: 64px; }
+  .stack { display: flex; flex-direction: column; gap: 16px; }
+  .year { width: auto; }
+  h2 { font-size: 1.143rem; font-weight: 800; letter-spacing: -0.02em; margin: 0; }
+  .hint { margin: 4px 0 0; font-size: 0.857rem; color: var(--color-text-muted); }
+  .notice { margin: 0; padding: 12px 16px; border-radius: var(--radius-lg); background: var(--color-warning-subtle); color: var(--color-warning); font-weight: 600; font-size: 0.893rem; }
 
-  /* IRS Header */
-  .irs-form-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    border-bottom: 3px solid #000;
-    padding-bottom: 12px;
-    margin-bottom: 16px;
-  }
-  .irs-header-left { width: 220px; }
-  .irs-header-center { flex: 1; text-align: center; }
-  .irs-header-right { width: 220px; text-align: right; }
-  .form-num { font-size: 1.4rem; line-height: 1; }
-  .omb-no { font-size: 0.75rem; color: #444; }
+  .top { display: flex; flex-direction: column; gap: 20px; }
+  .top > * { position: relative; z-index: 1; }
+  .top .section-title, .top .sub { color: color-mix(in srgb, var(--color-on-hero) 80%, transparent); }
+  .figure { font-size: clamp(1.7rem, 6vw, 2.5rem); font-weight: 800; letter-spacing: -0.04em; line-height: 1.15; margin: 6px 0; font-variant-numeric: tabular-nums; }
+  .sub { margin: 0 0 4px; max-width: 56ch; }
+  .top .btn { margin-top: 10px; }
+  .sums { margin: 0; display: flex; flex-wrap: wrap; gap: 12px 36px; }
+  .sums dt { font-size: 0.821rem; opacity: 0.8; }
+  .sums dd { margin: 0; font-weight: 700; font-variant-numeric: tabular-nums; }
 
-  /* LHDN Header */
-  .lhdn-form-header {
-    display: flex;
-    align-items: center;
-    gap: 20px;
-    border-bottom: 3px solid #000;
-    padding-bottom: 12px;
-    margin-bottom: 16px;
-  }
-  .lhdn-logo {
-    width: 60px;
-    height: 60px;
-    background: #000;
-    color: #fff;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    border-radius: 4px;
-  }
+  .head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+  .head .btn { flex-shrink: 0; }
+  .list { list-style: none; margin: 10px 0 0; padding: 0; }
+  .list > li + li { border-top: 1px solid var(--color-border-subtle); }
+  .line { width: 100%; display: flex; align-items: center; gap: 12px; padding: 12px 0; text-align: left; }
+  button.line { padding-inline: 8px; margin-inline: -8px; width: calc(100% + 16px); border-radius: 12px; }
+  button.line:hover { background: var(--color-bg-hover); }
+  .off { opacity: 0.55; }
+  .grow { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+  .t { font-weight: 700; overflow-wrap: anywhere; }
+  .s { margin: 0; font-size: 0.821rem; color: var(--color-text-muted); }
+  .s.warn { color: var(--color-warning); }
+  .s.inner { padding-left: 12px; }
+  .amt { font-weight: 800; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .amt small { font-weight: 500; color: var(--color-text-muted); }
+  .acts { display: flex; gap: 4px; }
 
-  /* Official Grid Box */
-  .official-grid-box {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    border: 1.5px solid #000;
-    margin-bottom: 20px;
-  }
-  .box-cell {
-    padding: 8px 12px;
-    border: 0.5px solid #000;
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-  }
-  .cell-span-2 { grid-column: span 2; }
-  .cell-label { font-size: 0.7rem; text-transform: uppercase; color: #444; letter-spacing: 0.05em; }
-  .cell-value { font-size: 0.9rem; color: #000; }
+  .reliefs { list-style: none; margin: 16px 0 12px; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 20px 28px; }
+  .reliefs + .btn { margin-left: -14px; }
+  .reliefs li { display: flex; flex-direction: column; gap: 6px; }
+  .r-top { display: flex; justify-content: space-between; gap: 10px; }
+  .track { height: 8px; border-radius: 999px; background: var(--color-bg-active); overflow: hidden; }
+  .track span { display: block; height: 100%; border-radius: 999px; background: var(--color-income); }
+  summary { cursor: pointer; font-weight: 700; }
+  .foot { font-size: 0.821rem; color: var(--color-text-muted); margin: 0; }
+  .foot a { color: var(--color-accent); }
 
-  /* Part Banners */
-  .part-banner {
-    background: #000;
-    color: #fff;
-    padding: 6px 12px;
-    font-size: 0.85rem;
-    letter-spacing: 0.03em;
-    margin-top: 16px;
+  .sheet { display: none; }
+  .grow :global(.rl) { margin-top: 5px; }
+  @media (max-width: 600px) {
+    .top::after { display: none; } /* would sit behind the figures */
+    .acts .btn-ghost:first-child { margin-left: -14px; }
+    .line { flex-wrap: wrap; }
+    .grow { flex-basis: 60%; }
+    .acts { width: 100%; }
   }
-
-  /* Official Form Tables */
-  .form-table {
-    border: 1.5px solid #000;
-    border-top: none;
-    margin-bottom: 20px;
-  }
-  .table-row {
-    display: flex;
-    align-items: center;
-    border-bottom: 1px solid #ccc;
-    padding: 8px 12px;
-    font-size: 0.886rem;
-  }
-  .table-row:last-child { border-bottom: none; }
-  .line-num { width: 40px; color: #000; }
-  .line-desc { flex: 1; color: #000; }
-  .line-amount { width: 140px; text-align: right; font-family: monospace; font-size: 0.95rem; color: #000; }
-
-  .total-row { background: #f8f8f8; border-top: 1.5px solid #000; }
-  .highlights { background: #eef2ff; border-top: 2px solid #000; }
-
-  /* Official Ledger Table */
-  .official-ledger-table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: 0.836rem;
-  }
-  .official-ledger-table th {
-    background: #eee;
-    color: #000;
-    border-bottom: 1.5px solid #000;
-    padding: 8px 10px;
-    text-align: left;
-  }
-  .official-ledger-table td {
-    padding: 8px 10px;
-    border-bottom: 1px solid #ddd;
-    color: #000;
-  }
-
-  /* Signature Block */
-  .official-signature-block {
-    margin-top: 28px;
-    border: 1.5px solid #000;
-    padding: 16px;
-    background: #fafafa;
-  }
-  .declaration-text {
-    font-size: 0.786rem;
-    line-height: 1.4;
-    color: #222;
-    margin-bottom: 24px;
-  }
-  .signature-lines-grid {
-    display: grid;
-    grid-template-columns: 2fr 1fr 2fr;
-    gap: 24px;
-  }
-  .sig-box {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-  .sig-line {
-    border-bottom: 1.5px solid #000;
-    height: 32px;
-  }
-  .sig-label {
-    font-size: 0.75rem;
-    font-weight: 600;
-    color: #333;
-  }
-
-  /* PRINT STYLESHEET (Official 8.5x11 / A4 PDF Export) */
   @media print {
-    :global(html), :global(body), :global(.app-shell), :global(.main-content), :global(.content-inner), .print-page {
-      display: block !important;
-      position: static !important;
-      width: 100% !important;
-      height: auto !important;
-      min-height: 0 !important;
-      max-height: none !important;
-      overflow: visible !important;
-      background: #ffffff !important;
-      color: #000000 !important;
-      padding: 0 !important;
-      margin: 0 !important;
-    }
-    :global(.sidebar),
-    :global(.header),
-    .no-print {
-      display: none !important;
-    }
-    .official-tax-document {
-      border: none !important;
-      box-shadow: none !important;
-      padding: 0 !important;
-      margin: 0 !important;
-      width: 100% !important;
-    }
-    .part-banner {
-      background: #000 !important;
-      color: #fff !important;
-      -webkit-print-color-adjust: exact;
-      print-color-adjust: exact;
-    }
-    .highlights {
-      background: #f0f0f0 !important;
-      -webkit-print-color-adjust: exact;
-      print-color-adjust: exact;
-    }
+    .page-header { display: none; }
+    .sheet { display: block; font-size: 11pt; }
+    .sheet h1 { font-size: 18pt; }
+    .sheet h2 { margin: 16pt 0 4pt; font-size: 12pt; }
+    .sheet table { width: 100%; border-collapse: collapse; }
+    .sheet th, .sheet td { text-align: left; padding: 3pt 6pt; border-bottom: 0.5pt solid #bbb; }
+    .sheet th:last-child, .sheet td:last-child { text-align: right; }
+    .sheet .tot td { font-weight: 700; }
+    .sheet p { margin: 8pt 0; }
   }
 </style>

@@ -8,7 +8,8 @@ import { eq, and, or, gte, lte, sql, desc, like } from 'drizzle-orm';
 import { generateId, now, addPeriod, todayString, periodBounds, safeJsonParse } from '../utils/helpers.js';
 import { triggerWebhooks } from '../services/webhooks.js';
 import { getUserCurrency, sumIntoCurrency } from '../services/currency.js';
-import { isDeductibleExpense } from '../services/tax.js';
+import { deleteOrphanedReceipts } from '../services/receipts.js';
+import { buildTaxSummary, lookUpReliefs, proposeClaim } from '../services/taxService.js';
 import OpenAI from 'openai';
 import { guardedAgent, userMayReachPrivate } from '../services/outbound.js';
 import { decryptField, aiKeyContext, FieldDecryptionError } from '../services/fieldCrypto.js';
@@ -22,8 +23,8 @@ USER PREFERENCES & CONTEXT:
 - Primary Currency: ${userCurrency} (Format currency values using ${userCurrency}, e.g. **${userCurrency} 1,234.56** or **$1,234.56**).
 
 CORE CAPABILITIES & TOOLS:
-- Data Queries: search_transactions, get_spending_by_category, get_spending_by_payment_method, get_monthly_trends, get_recurring_bills_status, get_budget_analysis, get_categories, get_payment_methods, generate_tax_report.
-- Management / Mutations: add_transaction, update_transaction, delete_transaction, create_budget, add_recurring_bill, mark_bill_paid, create_category, update_category, delete_category, create_auto_rule.
+- Data Queries: search_transactions, get_spending_by_category, get_spending_by_payment_method, get_monthly_trends, get_recurring_bills_status, get_budget_analysis, get_categories, get_payment_methods, generate_tax_report, check_tax_relief.
+- Management / Mutations: add_transaction, update_transaction, delete_transaction, create_budget, add_recurring_bill, mark_bill_paid, create_category, update_category, delete_category, create_auto_rule, propose_tax_claim.
 
 INLINE CARD WIDGET PRESENTATION INSTRUCTIONS:
 1. Every tool execution result returns a unique 'cardId' property in its JSON output (e.g. "card_search_transactions_a1b2c3").
@@ -46,6 +47,12 @@ CHANGES THAT NEED THE USER'S CONFIRMATION:
 - Editing or deleting existing transactions or categories, and automation rules applied to past transactions, are NOT carried out immediately. The tool returns status "needs_confirmation" and the app shows the user a card with Confirm and Cancel buttons.
 - When that happens: place the card with [CARD:cardId], say in one sentence what will change, and tell the user to press Confirm. NEVER say the change has been made.
 - If a tool result contains "error", tell the user plainly what went wrong. If it contains "warnings", mention them.
+
+MALAYSIAN TAX:
+- Never state a tax rule, limit or rate from memory. Use check_tax_relief and quote its limit, conditions and source link.
+- Never work out tax yourself. Use the figures from generate_tax_report exactly as given; they are in MYR and are estimates.
+- Answer "can I claim this?" with one of: Qualifies, Needs information (say what is missing), or Does not qualify. If a rule carries a "check" note, pass it on and suggest confirming with HASiL.
+- You cannot submit a tax return, and you cannot confirm a claim's conditions for the user. They do that on the Tax page.
 
 RULES & AUTOMATION DIRECTIVES:
 1. NEVER ask the user to provide raw database IDs (e.g. UUIDs). Always look up or specify items by human-readable names (e.g. billName: "Netflix", categoryName: "Groceries", paymentMethodName: "Chase Visa").
@@ -191,7 +198,7 @@ const AI_TOOLS: OpenAI.ChatCompletionTool[] = [
     type: 'function',
     function: {
       name: 'generate_tax_report',
-      description: 'Generate a summary tax report for a specific tax year, breaking down gross income, deductible expenses, and category summaries.',
+      description: 'Malaysian personal income tax estimate for a Year of Assessment: employment income, reliefs counted, estimated tax, balance after PCB, and claims or purchases that still need checking. All figures are calculated by the app in MYR.',
       parameters: {
         type: 'object',
         properties: {
@@ -201,7 +208,37 @@ const AI_TOOLS: OpenAI.ChatCompletionTool[] = [
     },
   },
 
+  {
+    type: 'function',
+    function: {
+      name: 'check_tax_relief',
+      description: 'Look up Malaysian tax relief rules stored in the app: limits, conditions, documents to keep, how much is left this year, and official source links. Use it for every "can I claim this?" question.',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: { type: 'string', description: 'What was bought or paid for, in a word or two (e.g. laptop, dental, gym). Leave out to list every relief.' },
+          year: { type: 'number', description: 'Year of Assessment, i.e. the calendar year of the purchase. Defaults to this year.' },
+        },
+      },
+    },
+  },
+
   // MANAGEMENT & MUTATION TOOLS
+  {
+    type: 'function',
+    function: {
+      name: 'propose_tax_claim',
+      description: 'Put an existing expense on the Tax page as a possible relief claim. It does not count until the user answers its conditions there. Needs the transaction id from search_transactions or generate_tax_report, and a relief id from check_tax_relief.',
+      parameters: {
+        type: 'object',
+        required: ['transactionId', 'reliefId'],
+        properties: {
+          transactionId: { type: 'string', description: 'The id of the expense' },
+          reliefId: { type: 'string', description: 'The relief id from check_tax_relief' },
+        },
+      },
+    },
+  },
   {
     type: 'function',
     function: {
@@ -1068,6 +1105,7 @@ async function executeTool(userId: string, name: string, args: Record<string, an
     if (!existing) return { error: 'Transaction not found or unauthorized' };
 
     db.delete(transactions).where(eq(transactions.id, existing.id)).run();
+    deleteOrphanedReceipts(userId);
     await triggerWebhooks(userId, 'transaction.deleted', { id: existing.id });
     return { success: true, action: 'delete_transaction', message: `Deleted "${existing.description}" (${existing.date}, ${money(existing.amount, existing.currency)})` };
   }
@@ -1268,40 +1306,26 @@ async function executeTool(userId: string, name: string, args: Record<string, an
   }
 
   if (name === 'generate_tax_report') {
-    const yr = Number(args.year) || Number(ctx.today.slice(0, 4));
-    const start = `${yr}-01-01`;
-    const end = `${yr}-12-31`;
-
-    const rows = db.select({
-      amount: transactions.amount,
-      currency: transactions.currency,
-      type: transactions.type,
-      tags: transactions.tags,
-      categoryName: categories.name,
-    })
-      .from(transactions)
-      .leftJoin(categories, eq(transactions.categoryId, categories.id))
-      .where(and(eq(transactions.userId, userId), gte(transactions.date, start), lte(transactions.date, end)))
-      .all()
-      .map((r) => ({ ...r, tags: safeJsonParse<string[]>(r.tags, []) }));
-
-    const userCurrency = await getUserCurrency(userId);
-
-    const grossIncome = await sumIntoCurrency(rows.filter(r => r.type === 'income'), userCurrency);
-    const totalExpenses = await sumIntoCurrency(rows.filter(r => r.type === 'expense'), userCurrency);
-    // Same rule as the Tax Center page
-    const deductibles = rows.filter(r => r.type === 'expense' && isDeductibleExpense(r));
-    const totalDeductible = await sumIntoCurrency(deductibles, userCurrency);
-
+    const summary = await buildTaxSummary(userId, Number(args.year) || Number(ctx.today.slice(0, 4)));
+    if ('error' in summary) return summary;
+    const { calculation: k } = summary;
     return {
-      year: yr,
-      currency: userCurrency,
-      grossIncome,
-      totalExpenses,
-      totalDeductible,
-      estimatedTaxableIncome: Math.max(0, grossIncome - totalDeductible),
-      deductibleItemCount: deductibles.length,
+      year: summary.year, currency: 'MYR', status: summary.status, note: summary.note,
+      income: k.gross, totalRelief: k.totalRelief, chargeableIncome: k.chargeable,
+      rebate: k.rebate, estimatedTax: k.tax, alreadyDeductedPcb: k.pcb, balance: k.balance, savedByClaims: k.savedByClaims,
+      incomeRecords: summary.income.length,
+      claimsNeedingAnswers: summary.claims.filter((c) => c.status === 'needs_info').map((c) => ({ description: c.description, relief: c.reliefName, unanswered: c.unanswered })),
+      purchasesToCheck: summary.suggestions.map((s) => ({ transactionId: s.transactionId, description: s.description, amount: s.amount, relief: s.reliefName })).slice(0, 20),
+      reliefsUsed: summary.reliefs.filter((r) => r.allowed > 0).map((r) => ({ name: r.name, counted: r.allowed, limit: r.limit, remaining: r.remaining })),
     };
+  }
+
+  if (name === 'check_tax_relief') {
+    return lookUpReliefs(userId, Number(args.year) || Number(ctx.today.slice(0, 4)), String(args.query ?? ''));
+  }
+
+  if (name === 'propose_tax_claim') {
+    return proposeClaim(userId, String(args.transactionId ?? ''), String(args.reliefId ?? ''));
   }
 
   if (name === 'create_auto_rule') {
@@ -1553,7 +1577,7 @@ async function completeStep(
 /** Tools that only read data. Anything else may have changed something. */
 const READ_TOOLS = new Set([
   'search_transactions', 'get_spending_by_category', 'get_spending_by_payment_method', 'get_monthly_trends',
-  'get_recurring_bills_status', 'get_budget_analysis', 'get_categories', 'get_payment_methods', 'generate_tax_report',
+  'get_recurring_bills_status', 'get_budget_analysis', 'get_categories', 'get_payment_methods', 'generate_tax_report', 'check_tax_relief',
 ]);
 
 /** Whether a stored tool call changed the user's data (so re-running its turn would repeat that change). */
